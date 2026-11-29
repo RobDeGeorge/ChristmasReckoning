@@ -1,16 +1,17 @@
-// 120 Hz Verlet ragdoll primitives, 2-bone analytical IK, and swinging countdown sign physics.
+// 120 Hz 2.5D Isometric Verlet ragdoll primitives, 2-bone analytical IK,
+// isometric projection helpers, and swinging countdown sign physics.
 
 export const SUB = 1 / 120;          // physics substep in seconds (120 Hz)
-export const GRAVITY = 2600;         // logical px/s^2 (snappy, weighty ragdoll feel)
-export const MAX_SPEED_PX = 3400;    // logical px/s clamp on release/integration
+export const GRAVITY = 2400;         // vertical Z gravity in world units/s^2
+export const MAX_SPEED_PX = 3200;    // world units/s clamp on release/integration
 export const MAX_STEP_VEL = MAX_SPEED_PX * SUB;
 
 export function clamp(v, a, b) {
   return v < a ? a : v > b ? b : v;
 }
 
-// Analytical 2-bone inverse kinematics for crisp knees and elbows.
-export function solveIK(ax, ay, cx, cy, l1, l2, bend) {
+// Analytical 2-bone inverse kinematics in a 2D limb plane (forward, up).
+export function solveIK2D(ax, ay, cx, cy, l1, l2, bend) {
   const dx = cx - ax;
   const dy = cy - ay;
   const d = Math.hypot(dx, dy) || 1e-6;
@@ -25,48 +26,74 @@ export function solveIK(ax, ay, cx, cy, l1, l2, bend) {
   ];
 }
 
-// Velocity helpers in logical px/s (substep-rate independent).
-export function setPointVelPx(p, vxPx, vyPx) {
-  const spd = Math.hypot(vxPx, vyPx);
-  if (spd > MAX_SPEED_PX) {
-    const s = MAX_SPEED_PX / spd;
-    vxPx *= s;
-    vyPx *= s;
-  }
-  p.px = p.x - vxPx * SUB;
-  p.py = p.y - vyPx * SUB;
+// 3D room coordinates (x, y, z) -> 2D logical screen coordinates (sx, sy)
+// x in [0, roomW] goes down-right along back-right wall
+// y in [0, roomD] goes down-left along back-left wall
+// z >= 0 goes straight up from the floor
+export function isoToScreen(iso, x, y, z = 0) {
+  return {
+    sx: iso.originX + (x - y) * iso.isoX,
+    sy: iso.originY + (x + y) * iso.isoY - z,
+  };
 }
 
-export function addPointImpulsePx(p, ixPx, iyPx) {
+// Invert screen (sx, sy) onto the isometric floor at height z
+export function screenToIsoFloor(iso, sx, sy, z = 0) {
+  const A = (sx - iso.originX) / iso.isoX;       // x - y
+  const B = (sy + z - iso.originY) / iso.isoY;   // x + y
+  return {
+    x: 0.5 * (A + B),
+    y: 0.5 * (B - A),
+  };
+}
+
+// Convert screen pointer (mx, my) into a 3D target (tx, ty, tz) inside the room.
+// Keeps the grabbed point pixel-aligned with (mx, my) both over the floor AND up the back walls / sign!
+export function screenToIsoGrabTarget(iso, mx, my, hoverZ, r) {
+  const raw = screenToIsoFloor(iso, mx, my, hoverZ);
+  const tx = clamp(raw.x, r + 6, iso.roomW - r - 6);
+  const ty = clamp(raw.y, r + 6, iso.roomD - r - 6);
+  const floorSy = iso.originY + (tx + ty) * iso.isoY;
+  const tz = clamp(floorSy - my, r, iso.roomH - r);
+  return { x: tx, y: ty, z: tz };
+}
+
+// Velocity helpers in 3D world units/s (substep-rate independent).
+export function setPointVel3D(p, vx, vy, vz) {
+  const spd = Math.hypot(vx, vy, vz);
+  if (spd > MAX_SPEED_PX) {
+    const s = MAX_SPEED_PX / spd;
+    vx *= s;
+    vy *= s;
+    vz *= s;
+  }
+  p.px = p.x - vx * SUB;
+  p.py = p.y - vy * SUB;
+  p.pz = p.z - vz * SUB;
+}
+
+export function clampPointVel3D(p) {
   if (p.pin) return;
-  p.px -= ixPx * SUB;
-  p.py -= iyPx * SUB;
   const vx = p.x - p.px;
   const vy = p.y - p.py;
-  const spd = Math.hypot(vx, vy);
+  const vz = p.z - p.pz;
+  const spd = Math.hypot(vx, vy, vz);
   if (spd > MAX_STEP_VEL) {
     const s = MAX_STEP_VEL / spd;
     p.px = p.x - vx * s;
     p.py = p.y - vy * s;
+    p.pz = p.z - vz * s;
   }
 }
 
-export function getPointVelPx(p) {
-  return {
-    vx: (p.x - p.px) / SUB,
-    vy: (p.y - p.py) / SUB,
-  };
-}
-
-// Physically swinging centerpiece countdown plaque hung from two ropes.
+// Physically swinging centerpiece countdown plaque hung above the isometric workshop.
 export class SwingingSign {
   constructor() {
     this.restX = 640;
-    this.restY = 232;
-    this.w = 456;
-    this.h = 166;
+    this.restY = 122;
+    this.w = 436;
+    this.h = 148;
 
-    // Displacement & angle spring state
     this.dx = 0;
     this.dy = 0;
     this.angle = 0;
@@ -75,9 +102,11 @@ export class SwingingSign {
     this.vAngle = 0;
   }
 
-  setAnchor(cx, cy) {
+  setAnchor(cx, cy, w = 436, h = 148) {
     this.restX = cx;
     this.restY = cy;
+    this.w = w;
+    this.h = h;
   }
 
   get cx() {
@@ -106,9 +135,8 @@ export class SwingingSign {
     this.dy += this.vy * dt;
     this.angle += this.vAngle * dt;
 
-    // Keep excursions natural so hanging ropes never invert
-    this.dx = clamp(this.dx, -70, 70);
-    this.dy = clamp(this.dy, -35, 45);
+    this.dx = clamp(this.dx, -65, 65);
+    this.dy = clamp(this.dy, -30, 42);
     this.angle = clamp(this.angle, -0.34, 0.34);
   }
 
@@ -132,12 +160,20 @@ export class SwingingSign {
     };
   }
 
-  // Collide a ragdoll point { x, y, px, py, r, pin } against the rotated rectangular sign.
-  // Returns null if no collision, or { impactSpeed, localX, localY, nx, ny } if hit.
-  collidePoint(pt, dt = SUB, restitution = 0.38) {
+  // Collide a 3D ragdoll point (projected to screen space) against the hanging countdown sign
+  // when the point is airborne high enough near the back/upper half of the workshop!
+  collideIsoPoint(pt, iso, dt = SUB, restitution = 0.40) {
+    // Only collide when the point is actually flying up in the air (never walking on the floor!)
+    if (pt.z < 110) return null;
+
+    const cur = isoToScreen(iso, pt.x, pt.y, pt.z);
+    const prev = isoToScreen(iso, pt.px, pt.py, pt.pz);
+    const svx = cur.sx - prev.sx;
+    const svy = cur.sy - prev.sy;
+
     const halfW = this.w * 0.5;
     const halfH = this.h * 0.5;
-    const local = this.worldToLocal(pt.x, pt.y);
+    const local = this.worldToLocal(cur.sx, cur.sy);
 
     const penX = halfW + pt.r - Math.abs(local.x);
     const penY = halfH + pt.r - Math.abs(local.y);
@@ -162,30 +198,27 @@ export class SwingingSign {
     const wPushX = pushX * cosA - pushY * sinA;
     const wPushY = pushX * sinA + pushY * cosA;
 
-    const vx = pt.x - pt.px;
-    const vy = pt.y - pt.py;
-    const vn = vx * wnx + vy * wny;
+    const vn = svx * wnx + svy * wny;
+    let impactSpeed = 0;
 
     if (!pt.pin) {
-      pt.x += wPushX;
-      pt.y += wPushY;
+      // Push out primarily via horizontal screen-X and vertical height Z
+      const pushIsoX = wPushX / (2 * iso.isoX);
+      pt.x += pushIsoX;
+      pt.y -= pushIsoX;
+      pt.z = Math.max(pt.r, pt.z - wPushY);
     }
 
-    let impactSpeed = 0;
     if (vn < 0) {
-      impactSpeed = -vn / dt; // logical px/s
-
+      impactSpeed = -vn / dt;
       if (!pt.pin) {
-        const tx = -wny;
-        const ty = wnx;
-        const vt = vx * tx + vy * ty;
-        const newVn = -vn * restitution;
-        const newVt = vt * 0.85;
-        pt.px = pt.x - (wnx * newVn + tx * newVt);
-        pt.py = pt.y - (wny * newVn + ty * newVt);
+        const bounceSvx = -wnx * vn * (1 + restitution);
+        const bounceSvy = -wny * vn * (1 + restitution);
+        const dvIso = bounceSvx / (2 * iso.isoX);
+        pt.px -= dvIso;
+        pt.py += dvIso;
+        pt.pz += bounceSvy;
       }
-
-      // Kick the hanging sign proportionally to impact speed (scaled cleanly for 120 Hz)
       if (impactSpeed > 180) {
         const kick = Math.min(260, impactSpeed * 0.14);
         this.vx -= wnx * kick * 0.65;
@@ -201,6 +234,8 @@ export class SwingingSign {
       localY: clamp(local.y, -halfH, halfH),
       nx: wnx,
       ny: wny,
+      sx: cur.sx,
+      sy: cur.sy,
     };
   }
 }

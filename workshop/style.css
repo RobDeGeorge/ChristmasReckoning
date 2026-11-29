@@ -163,7 +163,7 @@ html, body {
 
   .hint {
     left: 50%;
-    bottom: calc(170px + env(safe-area-inset-bottom));
+    bottom: calc(64px + env(safe-area-inset-bottom));
     transform: translateX(-50%) rotate(-1deg);
     font-size: 16px;
     white-space: nowrap;

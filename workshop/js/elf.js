@@ -1,16 +1,16 @@
-// Upgraded 120 Hz Verlet Ragdoll Elf:
-// Combines Experiment 2's crisp 120 Hz Verlet ragdoll, analytical 2-bone IK locomotion,
-// smooth stand-up recovery, parent->child dismemberment & strain tearing
-// with Experiment 1's storybook cartoon art, expressions, quotes, comic popups,
-// fire burning, sawblade shredding, candy-cane impalement, and rich gore.
+// 2.5D Isometric 120 Hz Verlet Ragdoll Elf:
+// True 3D room coordinates (x, y, z) with isometric projection, 2-bone analytical IK
+// walking in any floor direction, smooth stand-up recovery, parent->child dismemberment,
+// strain tearing, fireplace burning, sawblade shredding, candy-cane impalement, and storybook art.
 
 import {
   SUB,
   GRAVITY,
   MAX_STEP_VEL,
   clamp,
-  solveIK,
-  setPointVelPx,
+  solveIK2D,
+  isoToScreen,
+  setPointVel3D,
 } from './physics.js';
 
 const INK = '#2a1710';
@@ -34,18 +34,17 @@ const FIRE_LINES = ['HOT!!', 'FIRE!!', 'TOASTY!', 'AAAHH!!'];
 const SPLAT_WORDS = ['SPLAT!', 'CRUNCH!', 'BONK!', 'WHAM!', 'OUCH!', 'THWACK!'];
 
 // Points: 0 head, 1 neck, 2 hip, 3/4 left elbow+hand, 5/6 right elbow+hand, 7/8 left knee+foot, 9/10 right knee+foot.
-// Bones run strictly parent -> child so cutting any bone frees everything downstream!
 const BONES = [
-  [1, 0, 0.20, 'neck'],     // 0: neck -> head
-  [2, 1, 0.26, 'waist'],    // 1: hip -> neck (torso)
-  [1, 3, 0.14, 'lArm'],     // 2: neck -> lElbow
-  [3, 4, 0.13, 'lForearm'], // 3: lElbow -> lHand
-  [1, 5, 0.14, 'rArm'],     // 4: neck -> rElbow
-  [5, 6, 0.13, 'rForearm'], // 5: rElbow -> rHand
-  [2, 7, 0.16, 'lLeg'],     // 6: hip -> lKnee
-  [7, 8, 0.16, 'lShin'],    // 7: lKnee -> lFoot
-  [2, 9, 0.16, 'rLeg'],     // 8: hip -> rKnee
-  [9, 10, 0.16, 'rShin'],   // 9: rKnee -> rFoot
+  [1, 0, 0.20, 'neck'],
+  [2, 1, 0.26, 'waist'],
+  [1, 3, 0.14, 'lArm'],
+  [3, 4, 0.13, 'lForearm'],
+  [1, 5, 0.14, 'rArm'],
+  [5, 6, 0.13, 'rForearm'],
+  [2, 7, 0.16, 'lLeg'],
+  [7, 8, 0.16, 'lShin'],
+  [2, 9, 0.16, 'rLeg'],
+  [9, 10, 0.16, 'rShin'],
 ];
 
 const RADII = [0.155, 0.075, 0.095, 0.045, 0.05, 0.045, 0.05, 0.05, 0.06, 0.05, 0.06];
@@ -61,18 +60,21 @@ function rand(min, max) {
 let nextElfId = 1;
 
 export class Elf {
-  constructor(x, floorY, opts = {}) {
+  constructor(x, y, opts = {}) {
     this.id = nextElfId++;
     this.palette = pick(ELF_PALETTES);
     this.skin = pick(SKIN_TONES);
     this.hair = pick(HAIR_COLORS);
-    this.scale = rand(0.92, 1.08);
-    this.L = 100 * this.scale;
+    this.scale = rand(0.90, 1.06);
+    this.L = 94 * this.scale;
+
+    // 2D floor position & heading in isometric room coordinates
     this.x = x;
-    this.dir = opts.dir ?? (Math.random() < 0.5 ? 1 : -1);
-    this.z = rand(-5, 9); // subtle depth lane on floor
+    this.y = y;
+    this.heading = opts.heading ?? rand(0, Math.PI * 2);
+    this.dir = Math.cos(this.heading) - Math.sin(this.heading) >= 0 ? 1 : -1;
     this.phase = rand(0, Math.PI * 2);
-    this.speed = rand(48, 72);
+    this.speed = rand(52, 76);
 
     // State machine: 'walk' | 'work' | 'panic' | 'rag' | 'up'
     this.state = opts.spawnDrop ? 'rag' : 'walk';
@@ -107,11 +109,11 @@ export class Elf {
     this.lastImpactPopupTime = 0;
     this.lastSawPopupTime = 0;
 
-    // Floppy hat spring (visual only, reacts to head velocity without snagging on walls)
+    // Floppy hat spring
     this.hatSway = -this.dir * 0.45;
     this.hatSwayVel = 0;
 
-    // Ragdoll points, bones, target pose, stumps & local blood splatters
+    // 3D Ragdoll points & bones
     this.p = [];
     this.tp = [];
     this.s = [];
@@ -122,15 +124,17 @@ export class Elf {
       this.p.push({
         x: 0,
         y: 0,
+        z: 0,
         px: 0,
         py: 0,
+        pz: 0,
         r: RADII[i] * this.L,
         hit: 0,
         pin: false,
         impaledOn: null,
         bleedTimer: 0,
       });
-      this.tp.push([0, 0]);
+      this.tp.push([0, 0, 0]);
     }
 
     for (const [a, b, len, kind] of BONES) {
@@ -146,7 +150,6 @@ export class Elf {
         spurt: 0,
       });
     }
-    // Loose head-to-hip posture spring (from Exp 2: keeps head from collapsing through torso)
     this.soft = {
       a: 0,
       b: 2,
@@ -160,15 +163,17 @@ export class Elf {
     };
     this.s.push(this.soft);
 
-    this.pose(floorY, 0);
+    this.pose(0);
+    const zOffset = opts.zOffset ?? 0;
     for (let i = 0; i < 11; i++) {
       const pt = this.p[i];
       pt.x = pt.px = this.tp[i][0];
       pt.y = pt.py = this.tp[i][1];
+      pt.z = pt.pz = this.tp[i][2] + zOffset;
     }
 
     if (opts.spawnDrop) {
-      this.toRag(opts.vx ?? 0, opts.vy ?? 0);
+      this.toRag(opts.vx ?? 0, opts.vy ?? 0, opts.vz ?? 0);
     }
   }
 
@@ -177,105 +182,109 @@ export class Elf {
   get hip() { return this.p[2]; }
   get centerX() { return (this.p[1].x + this.p[2].x) * 0.5; }
   get centerY() { return (this.p[1].y + this.p[2].y) * 0.5; }
+  get centerZ() { return (this.p[1].z + this.p[2].z) * 0.5; }
+  get isoDepth() { return this.p[2].x + this.p[2].y; }
 
-  // Analytical 2-bone IK pose for standing / walking / working / panicking
-  pose(floorY, t) {
+  // 3D analytical 2-bone IK pose for standing / walking / working / panicking across the iso floor!
+  pose(t) {
     const L = this.L;
-    const d = this.dir;
+    const fx = Math.cos(this.heading);
+    const fy = Math.sin(this.heading);
+    // Side vector perpendicular to heading on floor plane
+    const sx = -fy;
+    const sy = fx;
+    // Hysteresis on screen-facing sign so walking nearly vertical never flickers left/right
+    const screenDx = fx - fy;
+    if (Math.abs(screenDx) > 0.14) {
+      this.dir = screenDx > 0 ? 1 : -1;
+    }
+
     const ph = this.phase;
     const T = this.tp;
-    const fy = floorY + this.z;
     const fr = 0.06 * L;
     const scared = this.fear > 0 || this.state === 'panic' || this.onFire;
     const working = this.state === 'work' && !scared;
     const moving = this.moving && !working;
 
-    const stride = moving ? (scared ? 0.16 : 0.115) * L : 0.04 * L;
-    const lift = moving ? (scared ? 0.095 : 0.065) * L : 0;
+    const stride = moving ? (scared ? 0.14 : 0.115) * L : 0.03 * L;
+    const lift = moving ? (scared ? 0.085 : 0.065) * L : 0;
     const sn = moving ? Math.sin(ph) : 1;
     const cs = moving ? Math.cos(ph) : 0;
     const bob = moving
-      ? Math.abs(sn) * (scared ? 0.032 : 0.018) * L
+      ? Math.abs(sn) * (scared ? 0.026 : 0.018) * L
       : Math.sin(t * 4.2 + this.id) * 0.008 * L;
-    const shiver = scared && !moving ? Math.sin(t * 55 + this.id) * 0.008 * L : 0;
+    const shiver = scared && !moving ? Math.sin(t * 28 + this.id) * 0.006 * L : 0;
 
-    const hx = this.x + shiver;
-    const hy = fy - fr - 0.31 * L - bob;
-    T[2][0] = hx;
-    T[2][1] = hy;
-    T[1][0] = hx + d * (scared && moving ? 0.06 : 0.015) * L;
-    T[1][1] = hy - 0.26 * L;
-    T[0][0] = T[1][0] + d * 0.015 * L;
-    T[0][1] = T[1][1] - 0.20 * L;
+    // Hip, neck, head in 3D room space (z = height above floor)
+    const hx = this.x + sx * shiver;
+    const hy = this.y + sy * shiver;
+    const hz = fr + 0.30 * L + bob;
+    const lean = (scared && moving ? 0.06 : 0.015) * L;
 
-    // Feet + analytical knee IK
-    T[8][0] = this.x + sn * stride * d;
-    T[8][1] = fy - fr - Math.max(0, cs) * lift;
-    T[10][0] = this.x - sn * stride * d;
-    T[10][1] = fy - fr - Math.max(0, -cs) * lift;
+    T[2][0] = hx; T[2][1] = hy; T[2][2] = hz;
+    T[1][0] = hx + fx * lean; T[1][1] = hy + fy * lean; T[1][2] = hz + 0.26 * L;
+    T[0][0] = T[1][0] + fx * 0.015 * L; T[0][1] = T[1][1] + fy * 0.015 * L; T[0][2] = T[1][2] + 0.20 * L;
 
-    let k = solveIK(hx, hy, T[8][0], T[8][1], 0.16 * L, 0.16 * L, -d);
-    T[7][0] = k[0]; T[7][1] = k[1];
-    k = solveIK(hx, hy, T[10][0], T[10][1], 0.16 * L, 0.16 * L, -d);
-    T[9][0] = k[0]; T[9][1] = k[1];
+    // Helper: place an IK limb in its 2D (forward, up) plane anchored at (ax, ay, az)
+    const placeLimb = (midIdx, endIdx, ax, ay, az, fwdOff, sideOff, endZ, l1, l2, bendSign) => {
+      const ex = ax + fx * fwdOff + sx * sideOff;
+      const ey = ay + fy * fwdOff + sy * sideOff;
+      // Solve IK in local (along-plane, Z) coordinates!
+      const [mFwd, mZ] = solveIK2D(0, az, fwdOff, endZ, l1, l2, bendSign);
+      T[midIdx][0] = ax + fx * mFwd + sx * sideOff;
+      T[midIdx][1] = ay + fy * mFwd + sy * sideOff;
+      T[midIdx][2] = mZ;
+      T[endIdx][0] = ex;
+      T[endIdx][1] = ey;
+      T[endIdx][2] = endZ;
+    };
 
-    // Hands + analytical elbow IK
+    // Legs (side offset ±0.065 * L so feet never collapse visually!)
+    const lFootFwd = sn * stride;
+    const lFootZ = fr + Math.max(0, cs) * lift;
+    const rFootFwd = -sn * stride;
+    const rFootZ = fr + Math.max(0, -cs) * lift;
+
+    placeLimb(7, 8, hx, hy, hz, lFootFwd, -0.065 * L, lFootZ, 0.16 * L, 0.16 * L, 1);
+    placeLimb(9, 10, hx, hy, hz, rFootFwd, 0.065 * L, rFootZ, 0.16 * L, 0.16 * L, 1);
+
+    // Arms
     const nx = T[1][0];
     const ny = T[1][1];
+    const nz = T[1][2];
+
     if (scared) {
-      T[4][0] = nx - 0.15 * L + Math.sin(t * 19 + this.id) * 0.04 * L;
-      T[4][1] = ny - 0.20 * L + Math.cos(t * 23 + this.id) * 0.025 * L;
-      T[6][0] = nx + 0.15 * L + Math.sin(t * 21 + this.id) * 0.04 * L;
-      T[6][1] = ny - 0.20 * L + Math.cos(t * 17 + this.id) * 0.025 * L;
-      k = solveIK(nx, ny, T[4][0], T[4][1], 0.14 * L, 0.13 * L, -1);
-      T[3][0] = k[0]; T[3][1] = k[1];
-      k = solveIK(nx, ny, T[6][0], T[6][1], 0.14 * L, 0.13 * L, 1);
-      T[5][0] = k[0]; T[5][1] = k[1];
+      const w1 = Math.sin(t * 11 + this.id) * 0.035 * L;
+      const w2 = Math.sin(t * 12.5 + this.id + 1.2) * 0.035 * L;
+      placeLimb(3, 4, nx, ny, nz, w1, -0.15 * L, nz + 0.18 * L, 0.14 * L, 0.13 * L, -1);
+      placeLimb(5, 6, nx, ny, nz, w2, 0.15 * L, nz + 0.18 * L, 0.14 * L, 0.13 * L, -1);
     } else if (working) {
-      const hammerSwing = Math.sin(t * 9.5 + this.id);
-      T[4][0] = nx - 0.11 * L * d;
-      T[4][1] = ny + 0.16 * L;
-      T[6][0] = nx + (0.18 + hammerSwing * 0.05) * L * d;
-      T[6][1] = ny + (0.04 - hammerSwing * 0.15) * L;
-      k = solveIK(nx, ny, T[4][0], T[4][1], 0.14 * L, 0.13 * L, d);
-      T[3][0] = k[0]; T[3][1] = k[1];
-      k = solveIK(nx, ny, T[6][0], T[6][1], 0.14 * L, 0.13 * L, d);
-      T[5][0] = k[0]; T[5][1] = k[1];
+      const swing = Math.sin(t * 9.5 + this.id);
+      placeLimb(3, 4, nx, ny, nz, -0.05 * L, -0.12 * L, nz - 0.15 * L, 0.14 * L, 0.13 * L, -1);
+      placeLimb(5, 6, nx, ny, nz, (0.16 + swing * 0.04) * L, 0.10 * L, nz + (swing * 0.14 - 0.02) * L, 0.14 * L, 0.13 * L, -1);
     } else if (this.prop === 'gift') {
-      T[4][0] = nx + 0.12 * L * d;
-      T[4][1] = ny + 0.14 * L;
-      T[6][0] = nx + 0.19 * L * d;
-      T[6][1] = ny + 0.12 * L;
-      k = solveIK(nx, ny, T[4][0], T[4][1], 0.14 * L, 0.13 * L, d);
-      T[3][0] = k[0]; T[3][1] = k[1];
-      k = solveIK(nx, ny, T[6][0], T[6][1], 0.14 * L, 0.13 * L, d);
-      T[5][0] = k[0]; T[5][1] = k[1];
+      placeLimb(3, 4, nx, ny, nz, 0.14 * L, -0.07 * L, nz - 0.12 * L, 0.14 * L, 0.13 * L, -1);
+      placeLimb(5, 6, nx, ny, nz, 0.16 * L, 0.07 * L, nz - 0.12 * L, 0.14 * L, 0.13 * L, -1);
     } else {
       const sw = moving ? sn * 0.11 * L : 0;
-      T[4][0] = nx - sw * d - d * 0.015 * L;
-      T[4][1] = ny + 0.23 * L;
-      T[6][0] = nx + sw * d + d * 0.015 * L;
-      T[6][1] = ny + 0.23 * L;
-      k = solveIK(nx, ny, T[4][0], T[4][1], 0.14 * L, 0.13 * L, d);
-      T[3][0] = k[0]; T[3][1] = k[1];
-      k = solveIK(nx, ny, T[6][0], T[6][1], 0.14 * L, 0.13 * L, d);
-      T[5][0] = k[0]; T[5][1] = k[1];
+      placeLimb(3, 4, nx, ny, nz, -sw, -0.11 * L, nz - 0.22 * L, 0.14 * L, 0.13 * L, -1);
+      placeLimb(5, 6, nx, ny, nz, sw, 0.11 * L, nz - 0.22 * L, 0.14 * L, 0.13 * L, -1);
     }
   }
 
-  toRag(vx = 0, vy = 0) {
+  toRag(vx = 0, vy = 0, vz = 0) {
     this.state = 'rag';
     this.settle = 0;
     this.prop = null;
     for (const pt of this.p) {
       if (pt.pin) continue;
-      setPointVelPx(pt, vx + rand(-45, 45), vy + rand(-45, 45));
+      setPointVel3D(pt, vx + rand(-45, 45), vy + rand(-45, 45), vz + rand(-35, 55));
     }
   }
 
-  onGrab(pointIndex, fx, audio) {
+  onGrab(pointIndex, iso, fx, audio) {
     if (this.state !== 'rag') {
-      this.toRag(0, 0);
+      this.toRag(0, 0, 60);
     }
     this.settle = 0;
     this.prop = null;
@@ -286,7 +295,8 @@ export class Elf {
       this.fear = Math.max(this.fear, 3.8);
       audio.playGrab();
       if (Math.random() < 0.78) {
-        fx.addSpeechPopup(this.p[0].x, this.p[0].y - 42, pick(GRAB_LINES), true, this.p[0]);
+        const scr = isoToScreen(iso, this.p[0].x, this.p[0].y, this.p[0].z);
+        fx.addSpeechPopup(scr.sx, scr.sy - 42, pick(GRAB_LINES), true, this.p[0]);
       }
       if (Math.random() < 0.52) {
         audio.playScream(1.0);
@@ -294,23 +304,25 @@ export class Elf {
     }
   }
 
-  scare(sourceX, fx, audio) {
+  scare(srcX, srcY, iso, fx, audio) {
     if (!this.alive) return;
-    this.fear = Math.max(this.fear, rand(2.5, 4.8));
-    this.dir = this.centerX >= sourceX ? 1 : -1;
+    const wasCalm = this.state === 'walk' || this.state === 'work';
+    this.fear = Math.max(this.fear, rand(2.6, 4.8));
     this.pause = 0;
     this.prop = null;
-    if (this.state === 'walk' || this.state === 'work') {
+    if (wasCalm) {
       this.state = 'panic';
+      this.heading = Math.atan2(this.y - srcY, this.x - srcX) + rand(-0.25, 0.25);
       if (this.speechCooldown <= 0) {
         this.speechCooldown = rand(2.0, 4.2);
-        fx.addSpeechPopup(this.p[0].x, this.p[0].y - 42, pick(PANIC_LINES), true, this.p[0]);
+        const scr = isoToScreen(iso, this.p[0].x, this.p[0].y, this.p[0].z);
+        fx.addSpeechPopup(scr.sx, scr.sy - 42, pick(PANIC_LINES), true, this.p[0]);
         if (Math.random() < 0.35) audio.playScream(0.92);
       }
     }
   }
 
-  ignite(fx, audio) {
+  ignite(iso, fx, audio) {
     if (this.onFire) return;
     this.onFire = true;
     this.prop = null;
@@ -320,12 +332,13 @@ export class Elf {
       if (this.state === 'walk' || this.state === 'work') {
         this.state = 'panic';
       }
-      fx.addSpeechPopup(this.p[0].x, this.p[0].y - 42, pick(FIRE_LINES), true, this.p[0]);
+      const scr = isoToScreen(iso, this.p[0].x, this.p[0].y, this.p[0].z);
+      fx.addSpeechPopup(scr.sx, scr.sy - 42, pick(FIRE_LINES), true, this.p[0]);
       audio.playScream(1.25);
     }
   }
 
-  hurt(dmg, part, hitPoint, nx, ny, fx, audio, onDeath, opts = {}) {
+  hurt(dmg, part, hitPoint, nx, ny, nz, iso, fx, audio, onDeath, opts = {}) {
     if (dmg <= 0) return;
 
     this.hurtFlash = 0.22;
@@ -349,13 +362,15 @@ export class Elf {
     const intensity = Math.min(1.5, dmg / 36);
     const pt = hitPoint || this.p[2];
     const count = Math.round(4 + intensity * 12);
-    fx.burstBlood(
+    fx.burstBlood3D(
       pt.x,
       pt.y,
+      pt.z,
       count,
-      nx * (110 + intensity * 145),
-      ny * (110 + intensity * 145) - 55,
-      210 + intensity * 135,
+      nx * (110 + intensity * 135),
+      ny * (110 + intensity * 135),
+      Math.max(40, nz * (110 + intensity * 135) + 90),
+      200 + intensity * 130,
       0.75 + intensity * 0.28
     );
 
@@ -368,7 +383,8 @@ export class Elf {
       const nowSec = performance.now() * 0.001;
       if (!opts.noPopup && nowSec - this.lastImpactPopupTime > 0.18) {
         this.lastImpactPopupTime = nowSec;
-        fx.addImpactPopup(pt.x + rand(-18, 18), pt.y - 22 + rand(-10, 6), opts.popupText || pick(SPLAT_WORDS));
+        const scr = isoToScreen(iso, pt.x, pt.y, pt.z);
+        fx.addImpactPopup(scr.sx + rand(-18, 18), scr.sy - 22 + rand(-10, 6), opts.popupText || pick(SPLAT_WORDS));
       }
     }
 
@@ -387,7 +403,7 @@ export class Elf {
     this.hp = 0;
     this.prop = null;
     if (this.state !== 'rag') {
-      this.toRag(0, 0);
+      this.toRag(0, 0, 20);
     }
     if (!this.countedDead) {
       this.countedDead = true;
@@ -395,8 +411,7 @@ export class Elf {
     }
   }
 
-  // Parent -> child bone severing (from Exp 2) with Exp 1 gore, audio, and comic popups!
-  sever(bone, fx, audio, onDeath) {
+  sever(bone, iso, fx, audio, onDeath) {
     if (!bone || bone.cut || bone.soft) return false;
     const nowSec = performance.now() * 0.001;
     if (nowSec - this.lastSeverTime < 0.14) return false;
@@ -405,28 +420,30 @@ export class Elf {
     const a = this.p[bone.a];
     const b = this.p[bone.b];
 
-    // Spawn a detached stump point at the cut end of the child bone
     const dx = b.x - a.x;
     const dy = b.y - a.y;
-    const len = Math.hypot(dx, dy) || 1;
-    const popX = (dx / len) * 260 + rand(-140, 140);
-    const popY = (dy / len) * 260 - rand(140, 320);
+    const dz = b.z - a.z;
+    const len = Math.hypot(dx, dy, dz) || 1;
+    const popX = (dx / len) * 230 + rand(-130, 130);
+    const popY = (dy / len) * 230 + rand(-130, 130);
+    const popZ = (dz / len) * 210 + rand(150, 320);
 
     const stumpPt = {
       x: a.x,
       y: a.y,
+      z: a.z,
       px: a.px,
       py: a.py,
+      pz: a.pz,
       r: Math.max(4, a.r * 0.65),
       hit: 0,
       pin: false,
       impaledOn: null,
       bleedTimer: 3.5,
     };
-    setPointVelPx(stumpPt, (a.x - a.px) / SUB + popX, (a.y - a.py) / SUB + popY);
+    setPointVel3D(stumpPt, (a.x - a.px) / SUB + popX, (a.y - a.py) / SUB + popY, (a.z - a.pz) / SUB + popZ);
     this.p.push(stumpPt);
 
-    // Record bleeding stump on parent point
     this.stumps.push({ pi: bone.a, t: 3.5 });
     a.bleedTimer = 3.5;
 
@@ -437,20 +454,18 @@ export class Elf {
     this.bleed++;
     this.bloodiness = 1;
 
-    // Fatal vitals disable the soft posture brace & kill immediately
     const isVital = bone.kind === 'neck' || bone.kind === 'waist';
-    if (isVital) {
-      this.soft.cut = true;
-    }
+    if (isVital) this.soft.cut = true;
 
     if (this.gore.length < 14) {
       this.gore.push({ part: 'torso', u: rand(-1, 1), v: rand(-1, 1), r: 1.0 });
     }
 
-    fx.sprayBlood(a.x, a.y, a.x - b.x, a.y - b.y - 40, 22, 460, 1.4);
-    fx.splatRoom(a.x, a.y, rand(10, 16), popX * 0.6, popY * 0.6, true);
+    fx.sprayBlood3D(a.x, a.y, a.z, a.x - b.x, a.y - b.y, 120, 22, 420);
+    fx.splatFloor(iso, a.x, a.y, rand(10, 16), popX * 0.4, popY * 0.4);
     fx.addShake(6);
-    fx.addImpactPopup(a.x + rand(-20, 20), a.y - 26 + rand(-12, 6), bone.kind === 'neck' ? 'POP!' : 'RIP!', '#ff2424');
+    const scr = isoToScreen(iso, a.x, a.y, a.z);
+    fx.addImpactPopup(scr.sx + rand(-20, 20), scr.sy - 26 + rand(-10, 6), bone.kind === 'neck' ? 'POP!' : 'RIP!', '#ff2424');
     audio.playTear();
 
     if (isVital) {
@@ -458,46 +473,45 @@ export class Elf {
     } else if (this.alive) {
       this.fear = Math.max(this.fear, 6.0);
       audio.playScream(1.3);
-      if (this.state !== 'rag') this.toRag(0, 0);
+      if (this.state !== 'rag') this.toRag(0, 0, 40);
     }
     return true;
   }
 
-  // Find the most relevant intact bone attached to point index `pi`
   findBoneForPoint(pi) {
-    // Prefer bone where `b === pi` (the joint directly holding that part)
     let bone = this.s.find((q) => !q.cut && !q.soft && q.b === pi);
     if (bone) return bone;
-    // Otherwise check parent bone where `a === pi`
     bone = this.s.find((q) => !q.cut && !q.soft && q.a === pi);
     if (bone) return bone;
-    // Fallback to any intact non-soft bone
     return this.s.find((q) => !q.cut && !q.soft) || null;
   }
 
-  impaleOn(ptIndex, spike, fx, audio, onDeath) {
+  impaleOn(ptIndex, spike, iso, fx, audio, onDeath) {
     const pt = this.p[ptIndex];
     if (pt.impaledOn) return;
     pt.impaledOn = spike;
     pt.pin = true;
-    pt.x = spike.tipX;
-    pt.y = spike.tipY + 6;
+    pt.x = spike.x;
+    pt.y = spike.y;
+    pt.z = spike.tipZ - 6;
     pt.px = pt.x;
     pt.py = pt.y;
+    pt.pz = pt.z;
     pt.bleedTimer = 4.0;
     this.hasImpaledPoint = true;
     this.prop = null;
 
     audio.playImpale();
-    fx.burstBlood(spike.tipX, spike.tipY, 24, 0, -140, 320, 1.1);
-    fx.splatRoom(spike.tipX, spike.tipY + 4, 15, 0, 120, true);
-    fx.addImpactPopup(spike.tipX, spike.tipY - 26, 'SKEWERED!', '#ff2e2e');
+    fx.burstBlood3D(spike.x, spike.y, spike.tipZ, 24, 0, 0, 180, 300, 1.05);
+    fx.splatFloor(iso, spike.x, spike.y, 15, 0, 0);
+    const scr = isoToScreen(iso, spike.x, spike.y, spike.tipZ);
+    fx.addImpactPopup(scr.sx, scr.sy - 26, 'SKEWERED!', '#ff2e2e');
     fx.addShake(7);
 
     if (ptIndex === 0 || ptIndex === 1 || ptIndex === 2) {
       this.die(fx, audio, onDeath);
     } else {
-      this.hurt(45, 'torso', pt, 0, -1, fx, audio, onDeath, { silentSplat: true, noPopup: true });
+      this.hurt(45, 'torso', pt, 0, 0, 1, iso, fx, audio, onDeath, { silentSplat: true, noPopup: true });
     }
   }
 
@@ -509,66 +523,75 @@ export class Elf {
     pt.bleedTimer = 2.5;
     this.hasImpaledPoint = this.p.some((p) => p.impaledOn !== null);
     audio.playSplat(0.9);
-    fx.burstBlood(pt.x, pt.y, 14, 0, -90, 220, 0.9);
+    fx.burstBlood3D(pt.x, pt.y, pt.z, 14, 0, 0, 120, 210, 0.9);
   }
 
-  // Handle a surface impact (walls, floor, ceiling, workbench, swinging sign)
-  _impact(ptIndex, speedPx, x, y, nx, ny, fx, audio, onDeath, hitSign = null) {
+  _impact(ptIndex, speed, nx, ny, nz, surface, iso, fx, audio, onDeath, hitSign = null) {
     const pt = this.p[ptIndex];
     const minSpeed = hitSign ? 420 : 520;
-    if (speedPx < minSpeed || pt.hit > 0) return;
+    if (speed < minSpeed || pt.hit > 0) return;
     pt.hit = 0.14;
 
     const isHead = ptIndex === 0;
     const isLimb = ptIndex >= 3;
-    const dmg = (speedPx - (minSpeed - 60)) * 0.032 * (isHead ? 1.55 : isLimb ? 0.6 : 1.0);
+    const dmg = (speed - (minSpeed - 60)) * 0.032 * (isHead ? 1.55 : isLimb ? 0.6 : 1.0);
 
-    this.hurt(dmg, isHead ? 'head' : 'torso', pt, nx, ny, fx, audio, onDeath, {
+    this.hurt(dmg, isHead ? 'head' : 'torso', pt, nx, ny, nz, iso, fx, audio, onDeath, {
       popupText: hitSign ? 'BONK!' : undefined,
     });
 
-    const sr = Math.min(26, 5 + dmg * 0.32);
+    const sr = Math.min(25, 5 + dmg * 0.30);
     if (hitSign) {
       audio.playSignBonk();
       if (dmg > 6) {
-        fx.splatSign(hitSign.localX, hitSign.localY, sr, (pt.x - pt.px) * 18, (pt.y - pt.py) * 18);
+        fx.splatSign(hitSign.localX, hitSign.localY, sr, (pt.x - pt.px) * 16, -(pt.z - pt.pz) * 16);
       }
     } else if (dmg > 6) {
-      fx.splatRoom(x, y, sr, (pt.x - pt.px) * 18, (pt.y - pt.py) * 18, ny === 0);
+      if (surface === 'wallLeft') {
+        fx.splatWall(iso, 2, pt.y, pt.z, sr, (pt.y - pt.py) * 14, -(pt.z - pt.pz) * 14, true);
+      } else if (surface === 'wallRight') {
+        fx.splatWall(iso, pt.x, 2, pt.z, sr, (pt.x - pt.px) * 14, -(pt.z - pt.pz) * 14, true);
+      } else {
+        const svx = ((pt.x - pt.px) - (pt.y - pt.py)) * iso.isoX * 16;
+        const svy = ((pt.x - pt.px) + (pt.y - pt.py)) * iso.isoY * 16;
+        fx.splatFloor(iso, pt.x, pt.y, sr, svx, svy);
+      }
     }
 
-    // Extreme-speed slams can pop a limb or head right off!
-    if (ptIndex < 11 && speedPx > (ptIndex === 1 ? 2550 : 1850) && Math.random() < 0.42) {
+    // Extreme-speed slams can pop a limb or head off!
+    if (ptIndex < 11 && speed > (ptIndex === 1 ? 2550 : 1850) && Math.random() < 0.42) {
       const bone = this.s.find((q) => !q.cut && !q.soft && q.b === ptIndex);
-      if (bone) this.sever(bone, fx, audio, onDeath);
+      if (bone) this.sever(bone, iso, fx, audio, onDeath);
     }
   }
 
-  // ---- 120 Hz Ragdoll Physics Substep (from Exp 2 + Exp 1 hazards & swinging sign!) ----
+  // ---- 120 Hz 3D Isometric Ragdoll Physics Substep ----
   stepRag(dt, env, fx, audio, onDeath) {
-    const { worldW, floorY, ceilingY, sign, workbench, fireplace, sawblade, spikes } = env;
+    const { iso, sign, workbench, fireplace, sawblade, spikes } = env;
+    const { roomW, roomD, roomH } = iso;
     const g = GRAVITY * dt * dt;
-    const fy = floorY + this.z;
     const P = this.p;
 
-    // 1. Verlet integration (air damping 0.9985, speed clamped)
+    // 1. 3D Verlet integration
     for (const pt of P) {
       if (pt.pin) continue;
       let vx = (pt.x - pt.px) * 0.9985;
       let vy = (pt.y - pt.py) * 0.9985;
-      const spd = Math.hypot(vx, vy);
+      let vz = (pt.z - pt.pz) * 0.9985;
+      const spd = Math.hypot(vx, vy, vz);
       if (spd > MAX_STEP_VEL) {
         const s = MAX_STEP_VEL / spd;
-        vx *= s;
-        vy *= s;
+        vx *= s; vy *= s; vz *= s;
       }
       pt.px = pt.x;
       pt.py = pt.y;
+      pt.pz = pt.z;
       pt.x += vx;
-      pt.y += vy + g;
+      pt.y += vy;
+      pt.z += vz - g;
     }
 
-    // 2. Constraint relaxation (8 iterations for crisp, solid ragdoll bones!)
+    // 2. 3D Constraint relaxation (8 iterations)
     for (let it = 0; it < 8; it++) {
       for (const bone of this.s) {
         if (bone.soft && bone.cut) continue;
@@ -579,36 +602,34 @@ export class Elf {
         if (wa + wb === 0) continue;
         const dx = b.x - a.x;
         const dy = b.y - a.y;
-        const d = Math.hypot(dx, dy) || 1e-6;
+        const dz = b.z - a.z;
+        const d = Math.hypot(dx, dy, dz) || 1e-6;
         const k = ((d - bone.len) / d) * bone.stiff / (wa + wb);
-        a.x += dx * k * wa;
-        a.y += dy * k * wa;
-        b.x -= dx * k * wb;
-        b.y -= dy * k * wb;
+        a.x += dx * k * wa; a.y += dy * k * wa; a.z += dz * k * wa;
+        b.x -= dx * k * wb; b.y -= dy * k * wb; b.z -= dz * k * wb;
       }
 
-      // Keep impaled points locked to spike tips
       if (this.hasImpaledPoint) {
         for (const pt of P) {
           if (pt.impaledOn) {
-            pt.x = pt.impaledOn.tipX;
-            pt.y = pt.impaledOn.tipY + 6;
-            pt.px = pt.x;
-            pt.py = pt.y;
+            pt.x = pt.impaledOn.x;
+            pt.y = pt.impaledOn.y;
+            pt.z = pt.impaledOn.tipZ - 6;
+            pt.px = pt.x; pt.py = pt.y; pt.pz = pt.z;
           }
         }
       }
     }
 
-    // 3. Strain-based limb tearing when pulled hard (2 fingers, impaled yank, or violent whip!)
+    // 3. Strain-based tearing while held (2-finger rip, impaled yank, or violent whip!)
     if (this.held > 0) {
       for (const bone of this.s) {
         if (bone.soft || bone.cut) continue;
         const a = P[bone.a];
         const b = P[bone.b];
-        if (Math.hypot(b.x - a.x, b.y - a.y) > bone.len * 1.62) {
+        if (Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) > bone.len * 1.62) {
           if (++bone.strain >= 4) {
-            this.sever(bone, fx, audio, onDeath);
+            this.sever(bone, iso, fx, audio, onDeath);
           }
         } else {
           bone.strain = 0;
@@ -616,54 +637,55 @@ export class Elf {
       }
     }
 
-    // 4. Collisions with room bounds, workbench, swinging sign & workshop hazards!
+    // 4. 3D Room, Workbench, Swinging Sign & Hazard Collisions
     for (let i = 0; i < P.length; i++) {
       const pt = P[i];
 
-      // HAZARD 1: Fireplace (even held elves catch fire if dipped into the flames!)
+      // HAZARD 1: Roaring Isometric Fireplace
       if (fireplace) {
         if (
-          pt.x > fireplace.fireX &&
-          pt.x < fireplace.fireX + fireplace.fireW &&
-          pt.y > fireplace.fireY &&
-          pt.y < fireplace.fireY + fireplace.fireH
+          pt.x >= fireplace.fireX0 && pt.x <= fireplace.fireX1 &&
+          pt.y >= fireplace.fireY0 && pt.y <= fireplace.fireY1 &&
+          pt.z >= fireplace.fireZ0 && pt.z <= fireplace.fireZ1
         ) {
-          this.ignite(fx, audio);
+          this.ignite(iso, fx, audio);
         }
       }
 
-      // HAZARD 2: Spinning Circular Toy Saw (shreds held OR flying elves!)
+      // HAZARD 2: Spinning Circular Toy Saw
       if (sawblade) {
-        const dx = pt.x - sawblade.cx;
-        const dy = pt.y - sawblade.cy;
-        const dist = Math.hypot(dx, dy);
-        if (dist < sawblade.r + pt.r + 2) {
+        const dx = pt.x - sawblade.x;
+        const dy = pt.y - sawblade.y;
+        const dz = pt.z - sawblade.z;
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist < sawblade.r + pt.r + 4) {
           const nx = dx / (dist || 1);
           const ny = dy / (dist || 1);
+          const nz = dz / (dist || 1);
           if (!pt.pin) {
-            pt.x = sawblade.cx + nx * (sawblade.r + pt.r + 4);
-            pt.y = sawblade.cy + ny * (sawblade.r + pt.r + 4);
-            setPointVelPx(pt, nx * 640 - ny * 920, ny * 640 + nx * 920 - 520);
+            pt.x = sawblade.x + nx * (sawblade.r + pt.r + 6);
+            pt.y = sawblade.y + ny * (sawblade.r + pt.r + 6);
+            pt.z = Math.max(workbench.topZ + pt.r, sawblade.z + nz * (sawblade.r + pt.r + 6));
+            setPointVel3D(pt, nx * 620 - ny * 720, ny * 620 + nx * 720, 480 + Math.random() * 240);
           }
-
           if (pt.hit <= 0) {
             pt.hit = 0.24;
             audio.playSawHit();
-            fx.burstSparks(sawblade.cx + nx * sawblade.r, sawblade.cy + ny * sawblade.r, 12);
-            fx.sprayBlood(pt.x, pt.y, nx - ny * 0.5, ny + nx * 0.5 - 0.5, 14, 460, 0.8);
-            fx.splatRoom(pt.x + rand(-22, 22), pt.y - rand(10, 42), rand(8, 14), nx * 180, -160, true);
+            fx.burstSparks3D(sawblade.x + nx * sawblade.r, sawblade.y + ny * sawblade.r, sawblade.z + 10, 12);
+            fx.sprayBlood3D(pt.x, pt.y, pt.z, nx - ny * 0.4, ny + nx * 0.4, 0.7, 14, 450);
+            fx.splatFloor(iso, pt.x + rand(-24, 24), pt.y + rand(-24, 24), rand(8, 14), 0, 0);
             fx.addShake(7);
             const nowSec = performance.now() * 0.001;
             if (nowSec - this.lastSawPopupTime > 0.28) {
               this.lastSawPopupTime = nowSec;
-              fx.addImpactPopup(sawblade.cx + rand(-16, 16), sawblade.cy - 48 + rand(-8, 6), 'BZZZT!', '#ffea00');
+              const scr = isoToScreen(iso, sawblade.x, sawblade.y, sawblade.z + 44);
+              fx.addImpactPopup(scr.sx + rand(-16, 16), scr.sy + rand(-8, 6), 'BZZZT!', '#ffea00');
             }
-
             const bone = this.findBoneForPoint(i);
             if (bone) {
-              this.sever(bone, fx, audio, onDeath);
+              this.sever(bone, iso, fx, audio, onDeath);
             } else {
-              this.hurt(55, i === 0 ? 'head' : 'torso', pt, nx, ny, fx, audio, onDeath, {
+              this.hurt(55, i === 0 ? 'head' : 'torso', pt, nx, ny, nz, iso, fx, audio, onDeath, {
                 silentSplat: true,
                 noPopup: true,
               });
@@ -673,97 +695,142 @@ export class Elf {
       }
 
       if (pt.pin) {
-        // Still allow swinging sign kick/splat when bashing a held elf directly into the sign!
         if (sign && !pt.impaledOn) {
-          const hit = sign.collidePoint(pt, dt, 0.4);
+          const hit = sign.collideIsoPoint(pt, iso, dt, 0.4);
           if (hit && hit.impactSpeed > 560 && pt.hit <= 0) {
-            this._impact(i, hit.impactSpeed, pt.x, pt.y, hit.nx, hit.ny, fx, audio, onDeath, hit);
+            this._impact(i, hit.impactSpeed, 0, 0, -1, 'sign', iso, fx, audio, onDeath, hit);
             pt.hit = 0.22;
           }
         }
         continue;
       }
 
-      // Floor collision + bloody drag smear
-      if (pt.y > fy - pt.r) {
-        const vn = pt.y - pt.py;
-        pt.y = fy - pt.r;
+      // Floor (z = pt.r) + bloody floor drag smear
+      if (pt.z < pt.r) {
+        const vn = pt.pz - pt.z; // positive when moving downward
+        pt.z = pt.r;
         if (vn > 0) {
-          pt.py = pt.y + vn * 0.30;
-          this._impact(i, vn / dt, pt.x, fy, 0, -1, fx, audio, onDeath);
+          pt.pz = pt.z - vn * 0.30;
+          this._impact(i, vn / dt, 0, 0, 1, 'floor', iso, fx, audio, onDeath);
         }
-        const slideVx = pt.x - pt.px;
-        pt.px = pt.x - slideVx * 0.86;
-        if ((this.bloodiness > 0.35 || pt.bleedTimer > 0) && Math.abs(slideVx) > 1.4 && Math.random() < 0.45) {
-          fx.smearRoom(pt.x - slideVx * 1.5, fy + 1, pt.x, fy + 1, pt.r * 0.85, 0.35);
+        const svx = pt.x - pt.px;
+        const svy = pt.y - pt.py;
+        pt.px = pt.x - svx * 0.86;
+        pt.py = pt.y - svy * 0.86;
+        if ((this.bloodiness > 0.35 || pt.bleedTimer > 0) && Math.hypot(svx, svy) > 1.4 && Math.random() < 0.45) {
+          fx.smearFloor(iso, pt.x - svx * 1.5, pt.y - svy * 1.5, pt.x, pt.y, pt.r * 0.85, 0.35);
         }
-      } else if (pt.y < ceilingY + pt.r) {
-        // Ceiling beam collision
-        const vn = pt.py - pt.y;
-        pt.y = ceilingY + pt.r;
+      } else if (pt.z > roomH - pt.r) {
+        const vn = pt.z - pt.pz;
+        pt.z = roomH - pt.r;
         if (vn > 0) {
-          pt.py = pt.y - vn * 0.32;
-          this._impact(i, vn / dt, pt.x, ceilingY + 2, 0, 1, fx, audio, onDeath);
+          pt.pz = pt.z + vn * 0.32;
+          this._impact(i, vn / dt, 0, 0, -1, 'ceiling', iso, fx, audio, onDeath);
         }
       }
 
-      // Left / Right walls
-      const leftWall = 14;
-      const rightWall = worldW - 14;
-      if (pt.x < leftWall + pt.r) {
+      // Back-Left wall (x = 0) & Front-Right diorama edge (x = roomW)
+      if (pt.x < pt.r + 4) {
         const vn = pt.px - pt.x;
-        pt.x = leftWall + pt.r;
+        pt.x = pt.r + 4;
         if (vn > 0) {
           pt.px = pt.x - vn * 0.35;
-          this._impact(i, vn / dt, leftWall, pt.y, 1, 0, fx, audio, onDeath);
+          this._impact(i, vn / dt, 1, 0, 0, 'wallLeft', iso, fx, audio, onDeath);
         }
-        const slideVy = pt.y - pt.py;
-        pt.py = pt.y - slideVy * 0.9;
-        if ((this.bloodiness > 0.35 || pt.bleedTimer > 0) && Math.abs(slideVy) > 1.4 && Math.random() < 0.4) {
-          fx.smearRoom(leftWall - 2, pt.y - slideVy * 1.5, leftWall - 2, pt.y, pt.r * 0.85, 0.35);
-        }
-      } else if (pt.x > rightWall - pt.r) {
+        pt.py = pt.y - (pt.y - pt.py) * 0.90;
+        pt.pz = pt.z - (pt.z - pt.pz) * 0.90;
+      } else if (pt.x > roomW - pt.r - 4) {
         const vn = pt.x - pt.px;
-        pt.x = rightWall - pt.r;
+        pt.x = roomW - pt.r - 4;
         if (vn > 0) {
           pt.px = pt.x + vn * 0.35;
-          this._impact(i, vn / dt, rightWall, pt.y, -1, 0, fx, audio, onDeath);
+          this._impact(i, vn / dt, -1, 0, 0, 'floor', iso, fx, audio, onDeath);
         }
-        const slideVy = pt.y - pt.py;
-        pt.py = pt.y - slideVy * 0.9;
-        if ((this.bloodiness > 0.35 || pt.bleedTimer > 0) && Math.abs(slideVy) > 1.4 && Math.random() < 0.4) {
-          fx.smearRoom(rightWall + 2, pt.y - slideVy * 1.5, rightWall + 2, pt.y, pt.r * 0.85, 0.35);
-        }
+        pt.py = pt.y - (pt.y - pt.py) * 0.90;
       }
 
-      // Workbench top platform (one-way from above)
+      // Back-Right wall (y = 0) & Front-Left diorama edge (y = roomD)
+      if (pt.y < pt.r + 4) {
+        const vn = pt.py - pt.y;
+        pt.y = pt.r + 4;
+        if (vn > 0) {
+          pt.py = pt.y - vn * 0.35;
+          this._impact(i, vn / dt, 0, 1, 0, 'wallRight', iso, fx, audio, onDeath);
+        }
+        pt.px = pt.x - (pt.x - pt.px) * 0.90;
+        pt.pz = pt.z - (pt.z - pt.pz) * 0.90;
+      } else if (pt.y > roomD - pt.r - 4) {
+        const vn = pt.y - pt.py;
+        pt.y = roomD - pt.r - 4;
+        if (vn > 0) {
+          pt.py = pt.y + vn * 0.35;
+          this._impact(i, vn / dt, 0, -1, 0, 'floor', iso, fx, audio, onDeath);
+        }
+        pt.px = pt.x - (pt.x - pt.px) * 0.90;
+      }
+
+      // Solid 3D Workbench Box collision (land on tabletop OR bounce off front/sides!)
       if (workbench) {
-        if (pt.x > workbench.x - pt.r && pt.x < workbench.x + workbench.w + pt.r) {
-          const vy = pt.y - pt.py;
-          if (pt.py + pt.r <= workbench.topY + 14 && pt.y + pt.r >= workbench.topY && vy >= 0) {
-            pt.y = workbench.topY - pt.r;
-            pt.py = pt.y + vy * 0.30;
+        const wx0 = workbench.x0 - pt.r;
+        const wx1 = workbench.x1 + pt.r;
+        const wy0 = workbench.y0 - pt.r;
+        const wy1 = workbench.y1 + pt.r;
+        const wz1 = workbench.topZ + pt.r;
+        if (pt.x > wx0 && pt.x < wx1 && pt.y > wy0 && pt.y < wy1 && pt.z < wz1) {
+          const penTop = wz1 - pt.z;
+          const penLeft = pt.x - wx0;
+          const penRight = wx1 - pt.x;
+          const penFront = wy1 - pt.y;
+          const minPen = Math.min(penTop, penLeft, penRight, penFront);
+          if (minPen === penTop && pt.pz >= workbench.topZ - 14) {
+            const vn = pt.pz - pt.z;
+            pt.z = wz1;
+            if (vn > 0) {
+              pt.pz = pt.z - vn * 0.28;
+              this._impact(i, vn / dt, 0, 0, 1, 'floor', iso, fx, audio, onDeath);
+            }
             pt.px = pt.x - (pt.x - pt.px) * 0.84;
-            this._impact(i, vy / dt, pt.x, workbench.topY, 0, -1, fx, audio, onDeath);
+            pt.py = pt.y - (pt.y - pt.py) * 0.84;
+          } else if (minPen === penFront) {
+            const vn = pt.py - pt.y;
+            pt.y = wy1;
+            if (vn > 0) {
+              pt.py = pt.y - vn * 0.35;
+              this._impact(i, vn / dt, 0, 1, 0, 'floor', iso, fx, audio, onDeath);
+            }
+          } else if (minPen === penLeft) {
+            const vn = pt.x - pt.px;
+            pt.x = wx0;
+            if (vn > 0) {
+              pt.px = pt.x + vn * 0.35;
+              this._impact(i, vn / dt, -1, 0, 0, 'floor', iso, fx, audio, onDeath);
+            }
+          } else {
+            const vn = pt.px - pt.x;
+            pt.x = wx1;
+            if (vn > 0) {
+              pt.px = pt.x - vn * 0.35;
+              this._impact(i, vn / dt, 1, 0, 0, 'floor', iso, fx, audio, onDeath);
+            }
           }
         }
       }
 
-      // Swinging Countdown Sign collision!
+      // Swinging Countdown Sign collision when airborne!
       if (sign) {
-        const hit = sign.collidePoint(pt, dt, 0.40);
+        const hit = sign.collideIsoPoint(pt, iso, dt, 0.40);
         if (hit && hit.impactSpeed > 420) {
-          this._impact(i, hit.impactSpeed, pt.x, pt.y, hit.nx, hit.ny, fx, audio, onDeath, hit);
+          this._impact(i, hit.impactSpeed, 0, 0, -1, 'sign', iso, fx, audio, onDeath, hit);
         }
       }
 
       // HAZARD 3: Festive Candy-Cane Spikes!
       if (spikes && !pt.impaledOn && (i === 0 || i === 1 || i === 2 || i === 7 || i === 9)) {
-        const speedPx = Math.hypot(pt.x - pt.px, pt.y - pt.py) / dt;
-        if (speedPx > 210) {
+        const speed = Math.hypot(pt.x - pt.px, pt.y - pt.py, pt.z - pt.pz) / dt;
+        if (speed > 190) {
           for (const sp of spikes) {
-            if (Math.hypot(pt.x - sp.tipX, pt.y - sp.tipY) < 17) {
-              this.impaleOn(i, sp, fx, audio, onDeath);
+            if (Math.hypot(pt.x - sp.x, pt.y - sp.y, pt.z - sp.tipZ) < 22) {
+              this.impaleOn(i, sp, iso, fx, audio, onDeath);
               break;
             }
           }
@@ -774,14 +841,14 @@ export class Elf {
 
   // ---- Frame-Rate AI, Fire, Bleed-Out, Stand-Up & Animation Update ----
   update(dt, t, env, scares, grabs, fx, audio, onDeath) {
-    const { floorY, walkMinX, walkMaxX } = env;
+    const { iso, walkBounds } = env;
 
     for (const pt of this.p) {
       if (pt.hit > 0) pt.hit -= dt;
       if (pt.bleedTimer > 0) {
         pt.bleedTimer -= dt;
         if (Math.random() < dt * 14) {
-          fx.sprayBlood(pt.x, pt.y, rand(-0.6, 0.6), rand(-1.0, -0.15), 1, rand(110, 240), 0.7);
+          fx.sprayBlood3D(pt.x, pt.y, pt.z, rand(-0.6, 0.6), rand(-0.6, 0.6), rand(0.4, 1.0), 1, rand(110, 220));
         }
       }
     }
@@ -795,52 +862,53 @@ export class Elf {
       this.burnAmount = Math.min(1, this.burnAmount + dt * 0.28);
       if (Math.random() < dt * 36) {
         const pt = pick([this.p[0], this.p[1], this.p[2]]);
-        fx.emitFlame(pt.x, pt.y, 1);
+        fx.emitFlame3D(pt.x, pt.y, pt.z, 1);
       }
       if (Math.random() < dt * 18) {
-        fx.emitSmoke(this.p[0].x, this.p[0].y - 10, 1);
+        fx.emitSmoke3D(this.p[0].x, this.p[0].y, this.p[0].z + 10, 1);
       }
-      if (Math.random() < dt * 5 && Math.abs(this.p[2].y - (floorY + this.z)) < 46) {
-        fx.scorchRoom(this.p[2].x, floorY + this.z + 2, rand(10, 20));
+      if (Math.random() < dt * 5 && this.p[2].z < 48) {
+        fx.scorchFloor(iso, this.p[2].x, this.p[2].y, rand(12, 22));
       }
       if (this.alive) {
         this.hp -= dt * 34;
         if (this.speechCooldown <= 0 && Math.random() < dt * 1.4) {
           this.speechCooldown = rand(1.4, 2.6);
-          fx.addSpeechPopup(this.p[0].x, this.p[0].y - 42, pick(FIRE_LINES), true, this.p[0]);
+          const scr = isoToScreen(iso, this.p[0].x, this.p[0].y, this.p[0].z);
+          fx.addSpeechPopup(scr.sx, scr.sy - 42, pick(FIRE_LINES), true, this.p[0]);
         }
         if (this.hp <= 0) {
           this.die(fx, audio, onDeath);
-          fx.addImpactPopup(this.p[0].x, this.p[0].y - 28, 'CRISPY!', '#ff9e00');
+          const scr = isoToScreen(iso, this.p[0].x, this.p[0].y, this.p[0].z);
+          fx.addImpactPopup(scr.sx, scr.sy - 28, 'CRISPY!', '#ff9e00');
         }
       } else if (this.burnAmount >= 1 && Math.random() < dt * 0.9) {
         this.onFire = false;
       }
     }
 
-    // State-specific update
     if (this.state === 'walk' || this.state === 'work' || this.state === 'panic') {
-      this._updateWalkAI(dt, t, floorY, walkMinX, walkMaxX, scares, grabs, fx, audio);
+      this._updateWalkAI(dt, t, env, scares, grabs, fx, audio);
     } else if (this.state === 'up') {
-      // Smooth Hermite stand-up transition from ragdoll lying pose -> standing IK pose!
       this.upT += dt;
       const f = Math.min(1, this.upT / 0.65);
       const k = f * f * (3 - 2 * f);
-      this.pose(floorY, t);
+      this.pose(t);
       for (let i = 0; i < 11; i++) {
         const pt = this.p[i];
         pt.x = pt.px = this.from[i][0] + (this.tp[i][0] - this.from[i][0]) * k;
-        pt.y = pt.py = this.from[i][1] + (this.tp[i][1] - this.from[i][1]) * k - Math.sin(f * Math.PI) * 0.06 * this.L;
+        pt.y = pt.py = this.from[i][1] + (this.tp[i][1] - this.from[i][1]) * k;
+        pt.z = pt.pz = this.from[i][2] + (this.tp[i][2] - this.from[i][2]) * k + Math.sin(f * Math.PI) * 0.06 * this.L;
       }
       if (f >= 1) {
         this.state = (this.fear > 0 || this.onFire) ? 'panic' : 'walk';
       }
     } else {
-      // 'rag': check settle -> stand up, bleed-out, arterial spurts, corpse pooling
+      // 'rag': check floor settle -> smooth stand-up
       const hip = this.p[2];
-      const sp = Math.hypot(hip.x - hip.px, hip.y - hip.py) / SUB;
+      const sp = Math.hypot(hip.x - hip.px, hip.y - hip.py, hip.z - hip.pz) / SUB;
       if (this.alive && this.bleed === 0 && this.held === 0 && !this.hasImpaledPoint) {
-        if (sp < 75 && hip.y > floorY + this.z - 0.38 * this.L && this.dizzyTimer < 0.35) {
+        if (sp < 75 && hip.z < 0.36 * this.L && this.dizzyTimer < 0.35) {
           this.settle += dt;
         } else {
           this.settle = 0;
@@ -848,9 +916,10 @@ export class Elf {
         if (this.settle > 0.95) {
           this.state = 'up';
           this.upT = 0;
-          this.from = this.p.slice(0, 11).map((pt) => [pt.x, pt.y]);
-          this.x = clamp(hip.x, walkMinX, walkMaxX);
-          this.dir = Math.random() < 0.5 ? 1 : -1;
+          this.from = this.p.slice(0, 11).map((pt) => [pt.x, pt.y, pt.z]);
+          this.x = clamp(hip.x, walkBounds.minX, walkBounds.maxX);
+          this.y = clamp(hip.y, walkBounds.minY, walkBounds.maxY);
+          this.heading = rand(0, Math.PI * 2);
           this.pause = this.fear > 0 || this.onFire ? 0 : rand(0.4, 1.0);
           this.moving = this.pause <= 0;
         }
@@ -862,14 +931,14 @@ export class Elf {
         if (this.hp <= 0) this.die(fx, audio, onDeath);
       }
 
-      // Directional arterial spurts from cut bones & body stumps
+      // Directional arterial spurts
       for (const bone of this.s) {
         if (!bone.cut || bone.soft || bone.spurt <= 0) continue;
         bone.spurt -= dt;
         if (Math.random() < dt * 15 * bone.spurt) {
           const a = this.p[bone.a];
           const b = this.p[bone.b];
-          fx.sprayBlood(a.x, a.y, a.x - b.x, a.y - b.y, 1, 270, 0.85);
+          fx.sprayBlood3D(a.x, a.y, a.z, a.x - b.x, a.y - b.y, 120, 1, 260);
         }
       }
       for (const st of this.stumps) {
@@ -877,27 +946,29 @@ export class Elf {
         st.t -= dt;
         if (Math.random() < dt * 17 * st.t) {
           const pt = this.p[st.pi];
-          fx.sprayBlood(pt.x, pt.y, rand(-1, 1), -1.2, 1, 310, 1.0);
+          fx.sprayBlood3D(pt.x, pt.y, pt.z, rand(-1, 1), rand(-1, 1), 1.3, 1, 300);
         }
       }
 
-      // Dead elf floor pooling
+      // Corpse blood pool on floorboards
       if (this.dead) {
         if (this.held === 0) this.deadT += dt;
-        const onFloor = hip.y > floorY + this.z - 0.28 * this.L;
-        if (onFloor && this.deadT < 5.5 && (this.bloodiness > 0.2 || this.bleed > 0) && (this.poolT -= dt) <= 0) {
+        if (hip.z < 0.28 * this.L && this.deadT < 5.5 && (this.bloodiness > 0.2 || this.bleed > 0) && (this.poolT -= dt) <= 0) {
           this.poolT = 0.22;
-          fx.poolFloor(hip.x + rand(-18, 18), floorY + this.z + 2, 10 + this.deadT * 5.0);
+          fx.poolFloor(iso, hip.x + rand(-16, 16), hip.y + rand(-16, 16), 10 + this.deadT * 4.8);
         }
       }
     }
 
-    // Update floppy hat visual spring from head local velocity
+    // Update floppy hat visual spring from projected screen velocity of head
     const hp = this.p[0];
     const nk = this.p[this.s[0].a];
-    const headAng = Math.atan2(hp.y - nk.y, hp.x - nk.x) + Math.PI * 0.5;
-    const hvx = (hp.x - hp.px) / SUB;
-    const hvy = (hp.y - hp.py) / SUB;
+    const sH = isoToScreen(iso, hp.x, hp.y, hp.z);
+    const sN = isoToScreen(iso, nk.x, nk.y, nk.z);
+    const sPrevH = isoToScreen(iso, hp.px, hp.py, hp.pz);
+    const headAng = Math.atan2(sH.sy - sN.sy, sH.sx - sN.sx) + Math.PI * 0.5;
+    const hvx = (sH.sx - sPrevH.sx) / SUB;
+    const hvy = (sH.sy - sPrevH.sy) / SUB;
     const lvx = hvx * Math.cos(-headAng) - hvy * Math.sin(-headAng);
     const targetSway = clamp(-lvx * 0.0014 - (this.state === 'rag' ? 0.2 : this.dir * 0.48), -1.35, 1.35);
     const hatAcc = (targetSway - this.hatSway) * 58 - this.hatSwayVel * 7.5;
@@ -905,16 +976,32 @@ export class Elf {
     this.hatSway = clamp(this.hatSway + this.hatSwayVel * dt, -1.55, 1.55);
   }
 
-  _updateWalkAI(dt, t, floorY, walkMinX, walkMaxX, scares, grabs, fx, audio) {
-    // Check scare zones (recent deaths + nearby held elves!)
+  _updateWalkAI(dt, t, env, scares, grabs, fx, audio) {
+    const { iso, walkBounds, spikeBox, fireplace } = env;
+
+    // Accumulate smooth flee direction away from nearby scares & grabs (never jittering heading every frame!)
+    let fleeX = 0;
+    let fleeY = 0;
     for (const sc of scares) {
-      if (Math.abs(this.x - sc.x) < 320) {
-        this.scare(sc.x, fx, audio);
+      const dx = this.x - sc.x;
+      const dy = this.y - sc.y;
+      const d = Math.hypot(dx, dy);
+      if (d < 280) {
+        this.scare(sc.x, sc.y, iso, fx, audio);
+        const w = (280 - d) / 280;
+        fleeX += (dx / (d || 1)) * w;
+        fleeY += (dy / (d || 1)) * w;
       }
     }
     for (const gr of grabs.values()) {
-      if (Math.abs(this.x - gr.x) < 260) {
-        this.scare(gr.x, fx, audio);
+      const dx = this.x - gr.x;
+      const dy = this.y - gr.y;
+      const d = Math.hypot(dx, dy);
+      if (d < 230) {
+        this.scare(gr.x, gr.y, iso, fx, audio);
+        const w = (230 - d) / 230;
+        fleeX += (dx / (d || 1)) * w;
+        fleeY += (dy / (d || 1)) * w;
       }
     }
 
@@ -922,8 +1009,21 @@ export class Elf {
     if (this.fear > 0 || this.onFire) {
       if (!this.onFire) this.fear = Math.max(0, this.fear - dt);
       this.state = 'panic';
-      sp = this.speed * 2.85;
+      sp = this.speed * 1.95;
       this.pause = 0;
+
+      // Add smooth wall & hazard avoidance so cornered elves glide along the room edges instead of twitching!
+      const margin = 52;
+      if (this.x < walkBounds.minX + margin) fleeX += ((walkBounds.minX + margin - this.x) / margin) * 1.6;
+      if (this.x > walkBounds.maxX - margin) fleeX -= ((this.x - (walkBounds.maxX - margin)) / margin) * 1.6;
+      if (this.y < walkBounds.minY + margin) fleeY += ((walkBounds.minY + margin - this.y) / margin) * 1.6;
+      if (this.y > walkBounds.maxY - margin) fleeY -= ((this.y - (walkBounds.maxY - margin)) / margin) * 1.6;
+
+      if (Math.hypot(fleeX, fleeY) > 0.08) {
+        const targetHeading = Math.atan2(fleeY, fleeX);
+        const diff = Math.atan2(Math.sin(targetHeading - this.heading), Math.cos(targetHeading - this.heading));
+        this.heading += diff * Math.min(1, dt * 6.5);
+      }
     } else {
       if (this.state === 'panic') {
         this.state = 'walk';
@@ -931,70 +1031,87 @@ export class Elf {
       }
       this.stateTimer -= dt;
       if (this.stateTimer <= 0) {
-        if (this.state === 'walk' && Math.random() < 0.38) {
+        if (this.state === 'walk' && Math.random() < 0.36) {
           this.state = 'work';
           this.stateTimer = rand(1.6, 3.2);
           if (!this.prop && Math.random() < 0.65) this.prop = 'hammer';
         } else {
           this.state = 'walk';
           this.stateTimer = rand(2.2, 4.8);
-          if (Math.random() < 0.45) this.dir *= -1;
+          this.heading += rand(-1.6, 1.6);
         }
       }
       if (this.state === 'walk') {
         if (this.pause > 0) {
           this.pause -= dt;
-          if (this.pause <= 0 && Math.random() < 0.45) this.dir *= -1;
+          if (this.pause <= 0) this.heading += rand(-1.4, 1.4);
         } else if (Math.random() < dt * 0.16) {
-          this.pause = rand(0.5, 2.0);
+          this.pause = rand(0.5, 1.8);
         }
       }
-      // Occasional cheerful quote or musical note
       if (this.speechCooldown <= 0 && Math.random() < dt * 0.25) {
         this.speechCooldown = rand(5.0, 10.5);
-        fx.addSpeechPopup(this.p[0].x, this.p[0].y - 42, pick(CHEERFUL_LINES), false, this.p[0]);
+        const scr = isoToScreen(iso, this.p[0].x, this.p[0].y, this.p[0].z);
+        fx.addSpeechPopup(scr.sx, scr.sy - 42, pick(CHEERFUL_LINES), false, this.p[0]);
       }
     }
 
     this.moving = this.state !== 'work' && this.pause <= 0;
     if (this.moving) {
-      const nx = this.x + this.dir * sp * dt;
-      if (nx < walkMinX || nx > walkMaxX) {
-        if (this.fear > 0 || this.onFire) {
-          // Bounce off corridor edge frantically when panicking!
-          this.dir *= -1;
-          this.x = clamp(nx, walkMinX, walkMaxX);
-        } else {
-          this.dir *= -1;
-        }
+      let nx = this.x + Math.cos(this.heading) * sp * dt;
+      let ny = this.y + Math.sin(this.heading) * sp * dt;
+
+      // Gently bounce off corridor bounds without locking up in corners
+      if (nx < walkBounds.minX) {
+        nx = walkBounds.minX;
+        this.heading = Math.atan2(Math.sin(this.heading), Math.abs(Math.cos(this.heading)));
+      } else if (nx > walkBounds.maxX) {
+        nx = walkBounds.maxX;
+        this.heading = Math.atan2(Math.sin(this.heading), -Math.abs(Math.cos(this.heading)));
+      }
+      if (ny < walkBounds.minY) {
+        ny = walkBounds.minY;
+        this.heading = Math.atan2(Math.abs(Math.sin(this.heading)), Math.cos(this.heading));
+      } else if (ny > walkBounds.maxY) {
+        ny = walkBounds.maxY;
+        this.heading = Math.atan2(-Math.abs(Math.sin(this.heading)), Math.cos(this.heading));
+      }
+
+      // Steer smoothly around the spike planter & fireplace zone
+      const inSpikes = nx > spikeBox.x0 - 24 && nx < spikeBox.x1 + 24 && ny > spikeBox.y0 - 24 && ny < spikeBox.y1 + 24;
+      const inFire = nx < fireplace.x1 + 28 && ny > fireplace.y0 - 22 && ny < fireplace.y1 + 22;
+      if (inSpikes || inFire) {
+        const obsX = inSpikes ? (spikeBox.x0 + spikeBox.x1) * 0.5 : fireplace.x0;
+        const obsY = inSpikes ? (spikeBox.y0 + spikeBox.y1) * 0.5 : (fireplace.y0 + fireplace.y1) * 0.5;
+        this.heading = Math.atan2(this.y - obsY, this.x - obsX);
       } else {
         this.x = nx;
-        this.phase += (sp * dt) / (0.078 * this.L);
+        this.y = ny;
+        this.phase += (sp * dt) / (0.092 * this.L);
       }
     }
 
-    this.pose(floorY, t);
+    this.pose(t);
     for (let i = 0; i < 11; i++) {
       const pt = this.p[i];
-      pt.px = pt.x;
-      pt.py = pt.y;
-      pt.x = this.tp[i][0];
-      pt.y = this.tp[i][1];
+      pt.px = pt.x; pt.py = pt.y; pt.pz = pt.z;
+      pt.x = this.tp[i][0]; pt.y = this.tp[i][1]; pt.z = this.tp[i][2];
     }
 
-    // Injured elves drip occasional blood while limping
     if (this.hp < 40 && Math.random() < dt * 2.5) {
-      fx.sprayBlood(this.p[0].x, this.p[0].y, 0, 1, 1, 70, 0.8);
+      fx.sprayBlood3D(this.p[0].x, this.p[0].y, this.p[0].z, 0, 0, -1, 1, 60);
     }
   }
 
-  // ---- Storybook Cartoon Rendering (Experiment 1 charm + Experiment 2 bone-cut & shadow polish!) ----
-  render(ctx, floorY, time) {
+  // ---- Storybook Isometric Cartoon Rendering ----
+  render(ctx, iso, time) {
     const s = this.scale;
-    const L = this.L;
     const S = this.s;
     const P = this.p;
     const burn = this.burnAmount;
+
+    // Project every ragdoll point once for crisp 2D drawing
+    const scr = P.map((pt) => isoToScreen(iso, pt.x, pt.y, pt.z));
 
     ctx.save();
     ctx.globalAlpha = Math.max(0, this.alpha);
@@ -1016,62 +1133,52 @@ export class Elf {
     const stripeCol = shadeColor(this.palette.stripe);
     const shoeCol = shadeColor(this.palette.shoe);
 
-    // Grounding floor shadow (scales cleanly with elf height above floor)
+    // True Isometric Grounding Shadow directly below hip on floor (z = 0)!
     const hip = P[2];
-    const fy = floorY + this.z;
-    const hgt = clamp(1 - (fy - hip.y) / 480, 0.16, 1);
-    ctx.fillStyle = 'rgba(42, 23, 16, 0.22)';
+    const shadowPos = isoToScreen(iso, hip.x, hip.y, 0);
+    const hgt = clamp(1 - hip.z / 320, 0.20, 1);
+    ctx.fillStyle = `rgba(38, 20, 12, ${0.28 * hgt})`;
     ctx.beginPath();
-    ctx.ellipse(hip.x, fy + 2, 24 * s * hgt, 5.2 * s * hgt, 0, 0, Math.PI * 2);
+    ctx.ellipse(shadowPos.sx, shadowPos.sy, 22 * s * hgt, 10.5 * s * hgt, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    const drawStump = (pt, r = 5.4 * s) => {
+    const drawStump = (idx, r = 5.2 * s) => {
+      const sp = scr[idx];
       ctx.save();
-      ctx.translate(pt.x, pt.y);
+      ctx.translate(sp.sx, sp.sy);
       ctx.fillStyle = BLOOD_DARK;
       ctx.strokeStyle = INK;
       ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(0, 0, r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       ctx.fillStyle = '#fff5e6';
-      ctx.beginPath();
-      ctx.arc(0, 0, r * 0.42, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.beginPath(); ctx.arc(0, 0, r * 0.42, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
     };
 
     const drawBoneSeg = (bone, width, color, striped = false) => {
-      const a = P[bone.a];
-      const b = P[bone.b];
-      const ang = Math.atan2(b.y - a.y, b.x - a.x);
-      const len = Math.hypot(b.x - a.x, b.y - a.y);
+      const a = scr[bone.a];
+      const b = scr[bone.b];
+      const ang = Math.atan2(b.sy - a.sy, b.sx - a.sx);
+      const len = Math.hypot(b.sx - a.sx, b.sy - a.sy);
 
       ctx.save();
-      ctx.translate(a.x, a.y);
+      ctx.translate(a.sx, a.sy);
       ctx.rotate(ang);
 
       ctx.lineCap = 'round';
       ctx.strokeStyle = INK;
-      ctx.lineWidth = width + 5.2;
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(len, 0);
-      ctx.stroke();
+      ctx.lineWidth = width + 5.0;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(len, 0); ctx.stroke();
 
       ctx.strokeStyle = color;
       ctx.lineWidth = width;
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(len, 0);
-      ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(len, 0); ctx.stroke();
 
       if (striped && len > 6) {
         ctx.strokeStyle = stripeCol;
         ctx.lineWidth = width * 0.86;
         ctx.lineCap = 'butt';
-        const step = 6.2 * s;
+        const step = 6.0 * s;
         for (let x = 2.5 * s; x < len - 2 * s; x += step * 2) {
           ctx.beginPath();
           ctx.moveTo(x, 0);
@@ -1081,218 +1188,190 @@ export class Elf {
       }
       ctx.restore();
 
-      if (bone.cut) drawStump(a, width * 0.65);
+      if (bone.cut) drawStump(bone.a, width * 0.65);
     };
 
     const drawShoe = (shinBone) => {
-      const knee = P[shinBone.a];
-      const foot = P[shinBone.b];
-      const ang = Math.atan2(foot.y - knee.y, foot.x - knee.x) - Math.PI * 0.5;
+      const knee = scr[shinBone.a];
+      const foot = scr[shinBone.b];
+      const ang = Math.atan2(foot.sy - knee.sy, foot.sx - knee.sx) - Math.PI * 0.5;
       ctx.save();
-      ctx.translate(foot.x, foot.y);
+      ctx.translate(foot.sx, foot.sy);
       ctx.rotate(ang);
       ctx.scale(this.dir, 1);
 
       ctx.fillStyle = shoeCol;
       ctx.strokeStyle = INK;
-      ctx.lineWidth = 2.6;
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
       ctx.moveTo(-6 * s, -4 * s);
       ctx.lineTo(8 * s, -3 * s);
-      ctx.quadraticCurveTo(15 * s, -3 * s, 14 * s, -9 * s);
-      ctx.quadraticCurveTo(11 * s, -6 * s, 9 * s, 4 * s);
-      ctx.lineTo(-7 * s, 4 * s);
+      ctx.quadraticCurveTo(14.5 * s, -3 * s, 13.5 * s, -8.5 * s);
+      ctx.quadraticCurveTo(10.5 * s, -5.5 * s, 8.5 * s, 4 * s);
+      ctx.lineTo(-6.5 * s, 4 * s);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
 
-      // Tiny jingle bell on curly toe
       ctx.fillStyle = shadeColor('#f4c542');
-      ctx.beginPath();
-      ctx.arc(14 * s, -9 * s, 2.5 * s, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+      ctx.beginPath(); ctx.arc(13.5 * s, -8.5 * s, 2.4 * s, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       ctx.restore();
     };
 
-    const drawHand = (pt) => {
+    const drawHand = (idx) => {
+      const sp = scr[idx];
       ctx.fillStyle = skinCol;
       ctx.strokeStyle = INK;
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.arc(pt.x, pt.y, 4.8 * s, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+      ctx.lineWidth = 2.3;
+      ctx.beginPath(); ctx.arc(sp.sx, sp.sy, 4.6 * s, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     };
 
-    // 1. Back leg (left: bones 6 & 7)
-    drawBoneSeg(S[6], 7.4 * s, pantsCol, true);
-    drawBoneSeg(S[7], 6.8 * s, pantsCol, true);
-    drawShoe(S[7]);
+    // Depth-order left vs right limbs based on actual 3D isometric depth!
+    const lLegDepth = P[8].x + P[8].y;
+    const rLegDepth = P[10].x + P[10].y;
+    const lArmDepth = P[4].x + P[4].y;
+    const rArmDepth = P[6].x + P[6].y;
 
-    // 2. Back arm (left: bones 2 & 3)
-    drawBoneSeg(S[2], 6.8 * s, tunicCol, false);
-    drawBoneSeg(S[3], 6.0 * s, tunicCol, false);
-    drawHand(P[S[3].b]);
+    const drawLeftLeg = () => { drawBoneSeg(S[6], 7.0 * s, pantsCol, true); drawBoneSeg(S[7], 6.4 * s, pantsCol, true); drawShoe(S[7]); };
+    const drawRightLeg = () => { drawBoneSeg(S[8], 7.0 * s, pantsCol, true); drawBoneSeg(S[9], 6.4 * s, pantsCol, true); drawShoe(S[9]); };
+    const drawLeftArm = () => { drawBoneSeg(S[2], 6.5 * s, tunicCol, false); drawBoneSeg(S[3], 5.8 * s, tunicCol, false); drawHand(S[3].b); };
+    const drawRightArm = () => {
+      drawBoneSeg(S[4], 6.5 * s, tunicCol, false);
+      drawBoneSeg(S[5], 5.8 * s, tunicCol, false);
+      drawHand(S[5].b);
 
-    // 3. Front leg (right: bones 8 & 9)
-    drawBoneSeg(S[8], 7.4 * s, pantsCol, true);
-    drawBoneSeg(S[9], 6.8 * s, pantsCol, true);
-    drawShoe(S[9]);
+      if (this.prop === 'hammer' && !S[4].cut && !S[5].cut) {
+        const rh = scr[6], re = scr[5];
+        ctx.save();
+        ctx.translate(rh.sx, rh.sy);
+        ctx.rotate(Math.atan2(rh.sy - re.sy, rh.sx - re.sx) - 0.5 * this.dir);
+        ctx.fillStyle = '#b97b45'; ctx.strokeStyle = INK; ctx.lineWidth = 2.1;
+        ctx.fillRect(-2 * s, -15 * s, 4 * s, 17 * s); ctx.strokeRect(-2 * s, -15 * s, 4 * s, 17 * s);
+        ctx.fillStyle = '#d9382e';
+        ctx.beginPath(); ctx.roundRect(-7.5 * s, -21 * s, 15 * s, 7.5 * s, 3); ctx.fill(); ctx.stroke();
+        ctx.restore();
+      } else if (this.prop === 'gift' && !S[4].cut && !S[5].cut) {
+        const gx = (scr[4].sx + scr[6].sx) * 0.5;
+        const gy = (scr[4].sy + scr[6].sy) * 0.5 - 4 * s;
+        ctx.save();
+        ctx.translate(gx, gy);
+        ctx.fillStyle = this.giftColor; ctx.strokeStyle = INK; ctx.lineWidth = 2.3;
+        ctx.beginPath(); ctx.roundRect(-9.5 * s, -9.5 * s, 19 * s, 17 * s, 3); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#ffe066';
+        ctx.fillRect(-2.5 * s, -9.5 * s, 5 * s, 17 * s);
+        ctx.fillRect(-9.5 * s, -3 * s, 19 * s, 4.2 * s);
+        ctx.restore();
+      }
+    };
 
-    // 4. Torso (bone 1: hip/stump -> neck)
+    // Draw back-most arm & legs
+    if (lArmDepth < rArmDepth) drawLeftArm(); else drawRightArm();
+    if (lLegDepth < rLegDepth) { drawLeftLeg(); drawRightLeg(); } else { drawRightLeg(); drawLeftLeg(); }
+
+    // Torso
     {
-      const bottom = P[S[1].a];
-      const top = P[S[1].b];
-      const torsoAng = Math.atan2(bottom.y - top.y, bottom.x - top.x) - Math.PI * 0.5;
-      const torsoLen = Math.hypot(bottom.x - top.x, bottom.y - top.y);
+      const bottom = scr[S[1].a];
+      const top = scr[S[1].b];
+      const torsoAng = Math.atan2(bottom.sy - top.sy, bottom.sx - top.sx) - Math.PI * 0.5;
+      const torsoLen = Math.hypot(bottom.sx - top.sx, bottom.sy - top.sy);
 
       ctx.save();
-      ctx.translate(top.x, top.y);
+      ctx.translate(top.sx, top.sy);
       ctx.rotate(torsoAng);
 
       ctx.fillStyle = tunicCol;
       ctx.strokeStyle = INK;
-      ctx.lineWidth = 3;
+      ctx.lineWidth = 2.9;
       ctx.lineJoin = 'round';
       ctx.beginPath();
-      ctx.moveTo(-10 * s, -2 * s);
-      ctx.lineTo(10 * s, -2 * s);
-      ctx.lineTo(14.5 * s, torsoLen + (S[1].cut ? 0 : 5 * s));
-      ctx.lineTo(-14.5 * s, torsoLen + (S[1].cut ? 0 : 5 * s));
+      ctx.moveTo(-9.5 * s, -2 * s);
+      ctx.lineTo(9.5 * s, -2 * s);
+      ctx.lineTo(14 * s, torsoLen + (S[1].cut ? 0 : 4.5 * s));
+      ctx.lineTo(-14 * s, torsoLen + (S[1].cut ? 0 : 4.5 * s));
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
 
-      // Leather belt + gold buckle
       const beltY = torsoLen * 0.68;
       ctx.fillStyle = '#2d1b14';
-      ctx.fillRect(-13 * s, beltY - 3 * s, 26 * s, 6.5 * s);
+      ctx.fillRect(-12.5 * s, beltY - 2.8 * s, 25 * s, 6 * s);
       ctx.fillStyle = shadeColor('#f4c542');
       ctx.strokeStyle = INK;
       ctx.lineWidth = 2;
-      ctx.fillRect(-4.5 * s, beltY - 4 * s, 9 * s, 8.5 * s);
-      ctx.strokeRect(-4.5 * s, beltY - 4 * s, 9 * s, 8.5 * s);
+      ctx.fillRect(-4.2 * s, beltY - 3.8 * s, 8.4 * s, 8 * s);
+      ctx.strokeRect(-4.2 * s, beltY - 3.8 * s, 8.4 * s, 8 * s);
 
-      // Zigzag festive collar
       ctx.fillStyle = trimCol;
       ctx.beginPath();
-      ctx.moveTo(-11 * s, -1 * s);
-      ctx.lineTo(-6 * s, 8 * s);
+      ctx.moveTo(-10.5 * s, -1 * s);
+      ctx.lineTo(-5.5 * s, 7.5 * s);
       ctx.lineTo(0, 2 * s);
-      ctx.lineTo(6 * s, 8 * s);
-      ctx.lineTo(11 * s, -1 * s);
+      ctx.lineTo(5.5 * s, 7.5 * s);
+      ctx.lineTo(10.5 * s, -1 * s);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
 
-      // Local gore splatters stuck on tunic!
       ctx.fillStyle = 'rgba(185, 14, 20, 0.82)';
       for (const g of this.gore) {
         if (g.part !== 'torso') continue;
         ctx.beginPath();
-        ctx.arc(g.v * 7.5 * s, torsoLen * (0.5 + g.u * 0.34), g.r * 4.8 * s, 0, Math.PI * 2);
+        ctx.arc(g.v * 7 * s, torsoLen * (0.5 + g.u * 0.34), g.r * 4.5 * s, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
 
-      if (S[1].cut) {
-        drawStump(bottom, 6.5 * s);
-      }
+      if (S[1].cut) drawStump(S[1].a, 6.2 * s);
     }
 
-    // Draw parent-side bleeding stumps
-    for (const st of this.stumps) {
-      drawStump(P[st.pi], 5.4 * s);
-    }
+    for (const st of this.stumps) drawStump(st.pi, 5.2 * s);
 
-    // 5. Front arm (right: bones 4 & 5) + cute prop (toy hammer or wrapped gift)
-    drawBoneSeg(S[4], 6.8 * s, tunicCol, false);
-    drawBoneSeg(S[5], 6.0 * s, tunicCol, false);
-    drawHand(P[S[5].b]);
+    // Draw front-most arm
+    if (lArmDepth < rArmDepth) drawRightArm(); else drawLeftArm();
 
-    if (this.prop === 'hammer' && !S[4].cut && !S[5].cut) {
-      const rHand = P[6];
-      const rElbow = P[5];
-      ctx.save();
-      ctx.translate(rHand.x, rHand.y);
-      const hang = Math.atan2(rHand.y - rElbow.y, rHand.x - rElbow.x);
-      ctx.rotate(hang - 0.5 * this.dir);
-      ctx.fillStyle = '#b97b45';
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 2.2;
-      ctx.fillRect(-2 * s, -16 * s, 4 * s, 18 * s);
-      ctx.strokeRect(-2 * s, -16 * s, 4 * s, 18 * s);
-      ctx.fillStyle = '#d9382e';
-      ctx.beginPath();
-      ctx.roundRect(-8 * s, -22 * s, 16 * s, 8 * s, 3);
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-    } else if (this.prop === 'gift' && !S[4].cut && !S[5].cut) {
-      const gx = (P[4].x + P[6].x) * 0.5;
-      const gy = (P[4].y + P[6].y) * 0.5 - 4 * s;
-      ctx.save();
-      ctx.translate(gx, gy);
-      ctx.fillStyle = this.giftColor;
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.roundRect(-10 * s, -10 * s, 20 * s, 18 * s, 3);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#ffe066';
-      ctx.fillRect(-2.5 * s, -10 * s, 5 * s, 18 * s);
-      ctx.fillRect(-10 * s, -3 * s, 20 * s, 4.5 * s);
-      ctx.restore();
-    }
-
-    // 6. Head, pointy elf ears, hair bangs, expressive face & bouncy floppy hat!
-    const hp = P[0];
-    const nk = P[S[0].a];
-    if (S[0].cut) drawStump(nk, 5.2 * s);
-    const headAng = Math.atan2(hp.y - nk.y, hp.x - nk.x) + Math.PI * 0.5;
+    // Head, pointy elf ears, hair bangs, expressive face & bouncy floppy hat
+    const hp = scr[0];
+    const nk = scr[S[0].a];
+    if (S[0].cut) drawStump(S[0].a, 5.0 * s);
+    const headAng = Math.atan2(hp.sy - nk.sy, hp.sx - nk.sx) + Math.PI * 0.5;
 
     ctx.save();
-    ctx.translate(hp.x, hp.y);
+    ctx.translate(hp.sx, hp.sy);
     ctx.rotate(headAng);
 
     // Pointy elf ears
     ctx.fillStyle = skinCol;
     ctx.strokeStyle = INK;
-    ctx.lineWidth = 2.6;
+    ctx.lineWidth = 2.5;
     ctx.lineJoin = 'round';
     for (const dir of [-1, 1]) {
       ctx.beginPath();
-      ctx.moveTo(dir * 12 * s, -2 * s);
-      ctx.lineTo(dir * 22 * s, -7 * s);
-      ctx.lineTo(dir * 13 * s, 5 * s);
+      ctx.moveTo(dir * 11.5 * s, -2 * s);
+      ctx.lineTo(dir * 21 * s, -6.5 * s);
+      ctx.lineTo(dir * 12.5 * s, 4.5 * s);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
     }
 
-    // Adorable round storybook head
+    // Round storybook head
     ctx.fillStyle = this.hurtFlash > 0 ? '#ffb5b5' : skinCol;
-    ctx.beginPath();
-    ctx.arc(0, 0, 14.8 * s, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, 14.2 * s, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
 
-    // Hair bangs peeking under hat
+    // Hair bangs
     ctx.fillStyle = shadeColor(this.hair);
     ctx.beginPath();
-    ctx.arc(0, -3 * s, 14 * s, Math.PI * 1.08, Math.PI * 1.92);
-    ctx.quadraticCurveTo(4 * s, -5 * s, 0, -9 * s);
-    ctx.quadraticCurveTo(-5 * s, -5 * s, -13 * s, -7 * s);
+    ctx.arc(0, -3 * s, 13.5 * s, Math.PI * 1.08, Math.PI * 1.92);
+    ctx.quadraticCurveTo(4 * s, -5 * s, 0, -8.5 * s);
+    ctx.quadraticCurveTo(-5 * s, -5 * s, -12.5 * s, -6.5 * s);
     ctx.fill();
 
-    // Rosy cartoon cheeks
+    // Rosy cheeks
     if (this.alive && burn < 0.5) {
       ctx.fillStyle = 'rgba(240, 98, 114, 0.45)';
       ctx.beginPath();
-      ctx.ellipse(-7.5 * s, 4.2 * s, 3.2 * s, 2.1 * s, 0, 0, Math.PI * 2);
-      ctx.ellipse(7.5 * s, 4.2 * s, 3.2 * s, 2.1 * s, 0, 0, Math.PI * 2);
+      ctx.ellipse(-7.2 * s, 4 * s, 3 * s, 2 * s, 0, 0, Math.PI * 2);
+      ctx.ellipse(7.2 * s, 4 * s, 3 * s, 2 * s, 0, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -1301,166 +1380,105 @@ export class Elf {
     for (const g of this.gore) {
       if (g.part !== 'head') continue;
       ctx.beginPath();
-      ctx.arc(g.u * 8.5 * s, g.v * 7.5 * s + 2 * s, g.r * 3.8 * s, 0, Math.PI * 2);
+      ctx.arc(g.u * 8 * s, g.v * 7 * s + 2 * s, g.r * 3.6 * s, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Facial expressions!
+    // Expressions
     const eyeShift = (this.state === 'walk' || this.state === 'work' || this.state === 'panic') ? this.dir * 1.8 * s : 0;
     const isScared = this.held > 0 || this.fear > 0 || this.state === 'panic' || this.hasImpaledPoint || this.onFire;
     if (!this.alive) {
-      // DEAD: classic X_X eyes + floppy pink tongue
       ctx.strokeStyle = burn > 0.5 ? '#f5efe6' : INK;
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = 2.3;
       ctx.lineCap = 'round';
-      for (const ex of [-5.2 * s + eyeShift, 5.2 * s + eyeShift]) {
+      for (const ex of [-5 * s + eyeShift, 5 * s + eyeShift]) {
         ctx.beginPath();
-        ctx.moveTo(ex - 2.8 * s, -3 * s);
-        ctx.lineTo(ex + 2.8 * s, 2.6 * s);
-        ctx.moveTo(ex + 2.8 * s, -3 * s);
-        ctx.lineTo(ex - 2.8 * s, 2.6 * s);
+        ctx.moveTo(ex - 2.6 * s, -2.8 * s); ctx.lineTo(ex + 2.6 * s, 2.4 * s);
+        ctx.moveTo(ex + 2.6 * s, -2.8 * s); ctx.lineTo(ex - 2.6 * s, 2.4 * s);
         ctx.stroke();
       }
       ctx.fillStyle = '#5c1216';
-      ctx.beginPath();
-      ctx.ellipse(eyeShift, 7.2 * s, 4.5 * s, 3 * s, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#ff6b81';
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.ellipse(eyeShift + 2 * s, 10 * s, 3 * s, 4.2 * s, 0.25, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(eyeShift, 7 * s, 4.3 * s, 2.8 * s, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ff6b81'; ctx.strokeStyle = INK; ctx.lineWidth = 1.7;
+      ctx.beginPath(); ctx.ellipse(eyeShift + 2 * s, 9.6 * s, 2.8 * s, 4 * s, 0.25, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     } else if (isScared) {
-      // TERRIFIED: huge O_O saucer eyes + screaming mouth
-      for (const ex of [-5.2 * s + eyeShift, 5.2 * s + eyeShift]) {
-        ctx.fillStyle = '#ffffff';
-        ctx.strokeStyle = INK;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(ex, -0.8 * s, 4.2 * s, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
+      for (const ex of [-5 * s + eyeShift, 5 * s + eyeShift]) {
+        ctx.fillStyle = '#ffffff'; ctx.strokeStyle = INK; ctx.lineWidth = 1.9;
+        ctx.beginPath(); ctx.arc(ex, -0.8 * s, 4 * s, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
         ctx.fillStyle = INK;
-        ctx.beginPath();
-        ctx.arc(ex + Math.sin(time * 42 + this.id) * 0.9, -0.8 * s, 1.5 * s, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.beginPath(); ctx.arc(ex + Math.sin(time * 42 + this.id) * 0.9, -0.8 * s, 1.4 * s, 0, Math.PI * 2); ctx.fill();
       }
-      ctx.fillStyle = '#6e1418';
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.ellipse(eyeShift, 7.2 * s, 4.2 * s, 5.0 * s, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+      ctx.fillStyle = '#6e1418'; ctx.strokeStyle = INK; ctx.lineWidth = 1.9;
+      ctx.beginPath(); ctx.ellipse(eyeShift, 7 * s, 4 * s, 4.8 * s, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     } else if (this.dizzyTimer > 0 || this.state === 'rag') {
-      // PAIN / DAZED: > < squint eyes + wavy grimace
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 2.2;
-      ctx.lineCap = 'round';
+      ctx.strokeStyle = INK; ctx.lineWidth = 2.1; ctx.lineCap = 'round';
       for (const sd of [-1, 1]) {
-        const ex = sd * 5.2 * s + eyeShift;
+        const ex = sd * 5 * s + eyeShift;
         ctx.beginPath();
-        ctx.moveTo(ex + sd * 2.4 * s, -2.8 * s);
-        ctx.lineTo(ex - sd * 1.8 * s, -0.5 * s);
-        ctx.lineTo(ex + sd * 2.4 * s, 1.8 * s);
+        ctx.moveTo(ex + sd * 2.2 * s, -2.6 * s);
+        ctx.lineTo(ex - sd * 1.7 * s, -0.5 * s);
+        ctx.lineTo(ex + sd * 2.2 * s, 1.7 * s);
         ctx.stroke();
       }
       ctx.beginPath();
-      ctx.moveTo(-4.2 * s + eyeShift, 7.2 * s);
-      ctx.quadraticCurveTo(eyeShift, 4.6 * s, 4.2 * s + eyeShift, 7.2 * s);
+      ctx.moveTo(-4 * s + eyeShift, 7 * s);
+      ctx.quadraticCurveTo(eyeShift, 4.5 * s, 4 * s + eyeShift, 7 * s);
       ctx.stroke();
     } else if (this.hp < 40) {
-      // INJURED / SAD: worried eyes + frown
-      for (const ex of [-5.2 * s + eyeShift, 5.2 * s + eyeShift]) {
+      for (const ex of [-5 * s + eyeShift, 5 * s + eyeShift]) {
         ctx.fillStyle = INK;
-        ctx.beginPath();
-        ctx.arc(ex, -0.6 * s, 2.3 * s, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.beginPath(); ctx.arc(ex, -0.6 * s, 2.2 * s, 0, Math.PI * 2); ctx.fill();
       }
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 2.2;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.arc(eyeShift, 10.5 * s, 4.2 * s, 1.2 * Math.PI, 1.8 * Math.PI);
-      ctx.stroke();
+      ctx.strokeStyle = INK; ctx.lineWidth = 2.1; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.arc(eyeShift, 10 * s, 4 * s, 1.2 * Math.PI, 1.8 * Math.PI); ctx.stroke();
     } else {
-      // HAPPY & WHOLESOME: sparkling cartoon eyes + sweet grin!
-      for (const ex of [-5.2 * s + eyeShift, 5.2 * s + eyeShift]) {
+      for (const ex of [-5 * s + eyeShift, 5 * s + eyeShift]) {
         ctx.fillStyle = INK;
-        ctx.beginPath();
-        ctx.arc(ex, -0.6 * s, 2.6 * s, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.beginPath(); ctx.arc(ex, -0.6 * s, 2.5 * s, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.arc(ex - 0.8 * s, -1.6 * s, 1.0 * s, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.beginPath(); ctx.arc(ex - 0.8 * s, -1.5 * s, 0.95 * s, 0, Math.PI * 2); ctx.fill();
       }
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 2.3;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.arc(eyeShift, 3.8 * s, 4.5 * s, 0.15 * Math.PI, 0.85 * Math.PI);
-      ctx.stroke();
+      ctx.strokeStyle = INK; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.arc(eyeShift, 3.6 * s, 4.3 * s, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
     }
 
-    // Floppy pointy elf hat cone (reacts bouncily to head velocity!)
-    const tipX = this.hatSway * 16.5 * s;
-    const tipY = -(35 - Math.abs(this.hatSway) * 7) * s;
-    ctx.fillStyle = hatCol;
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 2.8;
-    ctx.lineJoin = 'round';
+    // Floppy pointy hat cone
+    const tipX = this.hatSway * 16 * s;
+    const tipY = -(33.5 - Math.abs(this.hatSway) * 6.5) * s;
+    ctx.fillStyle = hatCol; ctx.strokeStyle = INK; ctx.lineWidth = 2.7; ctx.lineJoin = 'round';
     ctx.beginPath();
-    ctx.moveTo(-13.5 * s, -11.5 * s);
-    ctx.quadraticCurveTo(tipX * 0.35, -31 * s, tipX, tipY);
-    ctx.quadraticCurveTo(tipX * 0.55 + 8 * s, -20 * s, 13.5 * s, -11.5 * s);
+    ctx.moveTo(-13 * s, -11 * s);
+    ctx.quadraticCurveTo(tipX * 0.35, -30 * s, tipX, tipY);
+    ctx.quadraticCurveTo(tipX * 0.55 + 7.5 * s, -19 * s, 13 * s, -11 * s);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    // Fluffy white hat brim
-    ctx.fillStyle = shadeColor('#fff8eb');
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 2.6;
-    ctx.beginPath();
-    ctx.roundRect(-15 * s, -15 * s, 30 * s, 7.5 * s, 4 * s);
-    ctx.fill();
-    ctx.stroke();
-
-    // Fluffy white pom-pom at hat tip
-    ctx.fillStyle = shadeColor('#fff8eb');
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.arc(tipX, tipY, 5.2 * s, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    // Fluffy white brim & pom-pom
+    ctx.fillStyle = shadeColor('#fff8eb'); ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.roundRect(-14.5 * s, -14.5 * s, 29 * s, 7.2 * s, 4 * s); ctx.fill(); ctx.stroke();
+    ctx.lineWidth = 2.3;
+    ctx.beginPath(); ctx.arc(tipX, tipY, 5 * s, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
 
     ctx.restore();
 
-    // 7. Spinning cartoon dizzy stars above head when stunned!
+    // Dizzy stars
     if (this.alive && this.dizzyTimer > 0) {
       for (let i = 0; i < 3; i++) {
         const a = time * 5.2 + (i * Math.PI * 2) / 3;
-        const sx = hp.x + Math.cos(a) * 18 * s;
-        const sy = hp.y - 24 * s + Math.sin(a) * 5 * s;
+        const sx = hp.sx + Math.cos(a) * 17 * s;
+        const sy = hp.sy - 23 * s + Math.sin(a) * 5 * s;
         ctx.save();
         ctx.translate(sx, sy);
-        ctx.fillStyle = '#ffe066';
-        ctx.strokeStyle = INK;
-        ctx.lineWidth = 1.6;
+        ctx.fillStyle = '#ffe066'; ctx.strokeStyle = INK; ctx.lineWidth = 1.5;
         ctx.beginPath();
         for (let k = 0; k < 5; k++) {
-          const sa = (k * 4 * Math.PI) / 5 - Math.PI / 2;
-          const px = Math.cos(sa) * 4.5;
-          const py = Math.sin(sa) * 4.5;
-          if (k === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
+          const sa = (k * 4 * Math.PI) / 5 - Math.PI * 0.5;
+          const px = Math.cos(sa) * 4.3;
+          const py = Math.sin(sa) * 4.3;
+          if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
         }
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
+        ctx.closePath(); ctx.fill(); ctx.stroke();
         ctx.restore();
       }
     }

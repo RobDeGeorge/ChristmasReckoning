@@ -1,8 +1,16 @@
-// Main entry point: responsive HiDPI canvas (desktop + mobile),
-// 120 Hz substepped Verlet ragdoll loop, pinned multi-touch grab/whip-throw/tear controls,
-// bowling & ragdoll-vs-ragdoll collisions, scare zones, and HUD bindings.
+// Main entry point for 2D Top-Down Isometric Santa's Workshop:
+// Responsive HiDPI canvas (desktop + mobile), 120 Hz 2.5D Verlet ragdoll loop,
+// pinned multi-touch grabbing/whip-throwing/tearing, 3D bowling & ragdoll collisions,
+// isometric depth-sorted rendering, and HUD controls.
 
-import { SUB, MAX_STEP_VEL, clamp, SwingingSign } from './physics.js';
+import {
+  SUB,
+  clamp,
+  isoToScreen,
+  screenToIsoGrabTarget,
+  clampPointVel3D,
+  SwingingSign,
+} from './physics.js';
 import { EffectsManager } from './blood.js';
 import { WorkshopAudio } from './audio.js';
 import { Elf } from './elf.js';
@@ -37,7 +45,7 @@ let layout = scene.getLayout(worldW, worldH);
 let spawnTimer = 0;
 let hasEverGrabbed = false;
 
-// Active pointer grabs: pointerId -> { e, i, x, y, tx, ty }
+// Active pointer grabs: pointerId -> { e, i, x, y, z, tx, ty, tz, lastScrX, lastScrY, scrVx, scrVy }
 const grabs = new Map();
 
 function targetAliveCount() {
@@ -60,8 +68,6 @@ function computeViewport() {
   const vv = window.visualViewport;
   const vw = Math.round(vv ? vv.width : window.innerWidth);
   const vh = Math.round(vv ? vv.height : window.innerHeight);
-  const oldW = worldW;
-  const oldFloorY = layout ? layout.floorY : BASE_H - 56;
   dpr = Math.min(window.devicePixelRatio || 1, 2);
 
   const aspect = vw / Math.max(1, vh);
@@ -82,32 +88,26 @@ function computeViewport() {
   canvas.width = Math.round(vw * dpr);
   canvas.height = Math.round(vh * dpr);
   layout = scene.getLayout(worldW, worldH);
-  sign.setAnchor(layout.signRestX, layout.signRestY);
-  fx.resize(worldW, worldH);
+  sign.setAnchor(layout.signRestX, layout.signRestY, layout.signW, layout.signH);
+  fx.resize(worldW, worldH, layout.signW, layout.signH);
   syncHudLabels();
 
-  // Keep existing elves cleanly inside room bounds after resize/rotation
-  const dxShift = (worldW - oldW) * 0.5;
-  const dyShift = layout.floorY - oldFloorY;
+  // Keep existing elves cleanly inside the 3D isometric room bounds
+  const { roomW, roomD, roomH } = layout.iso;
   for (const e of elves) {
-    e.x = clamp(e.x + dxShift, layout.walkMinX, layout.walkMaxX);
+    e.x = clamp(e.x, layout.walkBounds.minX, layout.walkBounds.maxX);
+    e.y = clamp(e.y, layout.walkBounds.minY, layout.walkBounds.maxY);
     for (const pt of e.p) {
       if (pt.impaledOn) {
         pt.impaledOn = null;
         pt.pin = false;
       }
-      pt.x = clamp(pt.x + dxShift, 24, worldW - 24);
-      pt.y = clamp(pt.y + dyShift, layout.ceilingY + 14, layout.floorY + e.z - pt.r);
-      pt.px = pt.x;
-      pt.py = pt.y;
+      pt.x = clamp(pt.x, pt.r + 6, roomW - pt.r - 6);
+      pt.y = clamp(pt.y, pt.r + 6, roomD - pt.r - 6);
+      pt.z = clamp(pt.z, pt.r, roomH - pt.r);
+      pt.px = pt.x; pt.py = pt.y; pt.pz = pt.z;
     }
     e.hasImpaledPoint = false;
-  }
-  for (const gr of grabs.values()) {
-    gr.x = clamp(gr.x + dxShift, 20, worldW - 20);
-    gr.y = clamp(gr.y + dyShift, layout.ceilingY + 14, layout.floorY - 8);
-    gr.tx = clamp(gr.tx + dxShift, 20, worldW - 20);
-    gr.ty = clamp(gr.ty + dyShift, layout.ceilingY + 14, layout.floorY - 8);
   }
 }
 
@@ -119,14 +119,45 @@ function clientToWorld(clientX, clientY) {
   };
 }
 
+// Compute natural hoverZ for a screen pointer so dragging directly onto the sawblade,
+// fireplace, or candy-cane spikes connects effortlessly, while dragging over open floor
+// lifts the elf nicely so their feet dangle above the floorboards!
+function computeGrabTarget3D(mx, my, r) {
+  const { iso, sawblade, fireplace, spikes } = layout;
+  let hoverZ = 52;
+
+  // Snap hover height smoothly when cursor is near the spinning Toy Saw!
+  const sawScr = isoToScreen(iso, sawblade.x, sawblade.y, sawblade.z);
+  if (Math.hypot(mx - sawScr.sx, my - sawScr.sy) < 76) {
+    hoverZ = sawblade.z + 4;
+  } else {
+    // Near the roaring Fireplace hearth!
+    const fpScr = isoToScreen(iso, fireplace.centerX, fireplace.centerY, fireplace.centerZ);
+    if (Math.hypot(mx - fpScr.sx, my - fpScr.sy) < 82) {
+      hoverZ = fireplace.centerZ;
+    } else {
+      // Near the Candy-Cane Spikes!
+      for (const sp of spikes) {
+        const spScr = isoToScreen(iso, sp.x, sp.y, sp.tipZ);
+        if (Math.hypot(mx - spScr.sx, my - spScr.sy) < 58) {
+          hoverZ = sp.tipZ;
+          break;
+        }
+      }
+    }
+  }
+
+  return screenToIsoGrabTarget(iso, mx, my, hoverZ, r);
+}
+
 function handleElfDeath(deadElf) {
   scene.addCasualty(audio);
-  scares.push({ x: deadElf.p[2].x, t: 2.8 });
+  scares.push({ x: deadElf.p[2].x, y: deadElf.p[2].y, t: 2.8 });
   for (const other of elves) {
     if (other !== deadElf && other.alive) {
       const dist = Math.hypot(other.centerX - deadElf.centerX, other.centerY - deadElf.centerY);
-      if (dist < 420) {
-        other.scare(deadElf.centerX, fx, audio);
+      if (dist < 320) {
+        other.scare(deadElf.centerX, deadElf.centerY, layout.iso, fx, audio);
       }
     }
   }
@@ -136,10 +167,15 @@ function spawnInitialElves() {
   elves = [];
   scares = [];
   const count = targetAliveCount();
-  const span = Math.max(80, layout.walkMaxX - layout.walkMinX);
+  const wb = layout.walkBounds;
   for (let i = 0; i < count; i++) {
-    const x = layout.walkMinX + ((i + 0.5) / count) * span + (Math.random() - 0.5) * 20;
-    elves.push(new Elf(x, layout.floorY));
+    const a = (i / count) * Math.PI * 2 + Math.random() * 0.6;
+    const rad = 55 + Math.random() * 110;
+    const cx = (wb.minX + wb.maxX) * 0.52;
+    const cy = (wb.minY + wb.maxY) * 0.52;
+    const x = clamp(cx + Math.cos(a) * rad, wb.minX + 12, wb.maxX - 12);
+    const y = clamp(cy + Math.sin(a) * rad, wb.minY + 12, wb.maxY - 12);
+    elves.push(new Elf(x, y));
   }
 }
 
@@ -156,42 +192,52 @@ function spawnElfFromDoor(ringBell = true) {
   scene.triggerDoor();
   if (ringBell) audio.playBell();
 
-  const sx = layout.door.x + layout.door.w * 0.5;
-  const dir = layout.isCompact ? (Math.random() < 0.5 ? -1 : 1) : 1;
-  const elf = new Elf(sx, layout.floorY - 6, {
-    dir,
+  const { door } = layout;
+  const elf = new Elf(door.spawnX, door.spawnY, {
+    heading: Math.PI * 0.5 + (Math.random() - 0.5) * 0.6,
     spawnDrop: true,
-    vx: dir * (220 + Math.random() * 140),
-    vy: -(320 + Math.random() * 140),
+    zOffset: 10,
+    vx: (Math.random() - 0.5) * 140,
+    vy: 240 + Math.random() * 130,
+    vz: 260 + Math.random() * 120,
   });
-  fx.emitDust(sx, layout.floorY - 24, 8, '#fff5e1');
-  fx.addSpeechPopup(elf.head.x, elf.head.y - 42, 'Hiya!', false, elf.head);
+  fx.emitDust3D(door.spawnX, door.spawnY, 24, 8, '#fff5e1');
+  const scr = isoToScreen(layout.iso, elf.head.x, elf.head.y, elf.head.z);
+  fx.addSpeechPopup(scr.sx, scr.sy - 42, 'Hiya!', false, elf.head);
   elves.push(elf);
 }
 
-// ---- Elf-to-Elf Bowling & Ragdoll Body-Part Collisions (from Exp 2, 120 Hz!) ----
+// ---- 3D Elf-to-Elf Bowling & Ragdoll Body-Part Collisions (120 Hz!) ----
 function collideElves() {
+  const { iso } = layout;
   for (const A of elves) {
     if (A.state !== 'rag') continue;
     const h = A.p[2];
     const vx = (h.x - h.px) / SUB;
     const vy = (h.y - h.py) / SUB;
-    const sp = Math.hypot(vx, vy);
+    const vz = (h.z - h.pz) / SUB;
+    const sp = Math.hypot(vx, vy, vz);
 
-    // Phase 1: Fast flying/thrown elves bowl over standing elves!
-    if (sp > 520) {
+    // Phase 1: Fast flying/thrown elves bowl over standing elves in 3D!
+    if (sp > 480) {
       for (const B of elves) {
         if (B === A || B.state === 'rag') continue;
         const mx = (B.p[1].x + B.p[2].x) * 0.5;
         const my = (B.p[1].y + B.p[2].y) * 0.5;
-        const reach = 0.34 * B.L;
-        if (Math.hypot(h.x - mx, h.y - my) > reach && Math.hypot(A.p[0].x - mx, A.p[0].y - my) > reach) {
+        const mz = (B.p[1].z + B.p[2].z) * 0.5;
+        const reach = 0.42 * B.L;
+        if (
+          Math.hypot(h.x - mx, h.y - my, h.z - mz) > reach &&
+          Math.hypot(A.p[0].x - mx, A.p[0].y - my, A.p[0].z - mz) > reach
+        ) {
           continue;
         }
-        B.toRag(vx * 0.8, vy * 0.5 - 260);
-        const dmg = (sp - 350) * 0.028;
-        B.hurt(dmg, 'head', B.p[1], vx / (sp || 1), -0.4, fx, audio, handleElfDeath, { popupText: 'BONK!' });
-        A.hurt(dmg * 0.45, 'torso', A.p[2], -vx / (sp || 1), -0.3, fx, audio, handleElfDeath, {
+        B.toRag(vx * 0.8, vy * 0.8, Math.max(220, vz * 0.5 + 240));
+        const dmg = (sp - 340) * 0.028;
+        B.hurt(dmg, 'head', B.p[1], vx / (sp || 1), vy / (sp || 1), 0.4, iso, fx, audio, handleElfDeath, {
+          popupText: 'BONK!',
+        });
+        A.hurt(dmg * 0.45, 'torso', A.p[2], -vx / (sp || 1), -vy / (sp || 1), 0.3, iso, fx, audio, handleElfDeath, {
           silentSplat: true,
           noPopup: true,
         });
@@ -199,13 +245,14 @@ function collideElves() {
           if (pt.pin) continue;
           pt.px = pt.x - (pt.x - pt.px) * 0.65;
           pt.py = pt.y - (pt.y - pt.py) * 0.65;
+          pt.pz = pt.z - (pt.z - pt.pz) * 0.65;
         }
         fx.addShake(4);
-        scares.push({ x: mx, t: 1.6 });
+        scares.push({ x: mx, y: my, t: 1.6 });
       }
     }
 
-    // Phase 2: Ragdoll-vs-ragdoll solid body separation & high-speed collisions
+    // Phase 2: 3D ragdoll-vs-ragdoll sphere separation & high-speed collisions
     for (const B of elves) {
       if (B.id <= A.id || B.state !== 'rag') continue;
       for (let i = 0; i < 3; i++) {
@@ -214,8 +261,9 @@ function collideElves() {
           const b = B.p[j];
           const dx = b.x - a.x;
           const dy = b.y - a.y;
+          const dz = b.z - a.z;
           const min = a.r + b.r;
-          const d2 = dx * dx + dy * dy;
+          const d2 = dx * dx + dy * dy + dz * dz;
           if (d2 >= min * min || d2 < 1e-6) continue;
 
           const d = Math.sqrt(d2);
@@ -224,17 +272,20 @@ function collideElves() {
           if (wa + wb === 0) continue;
 
           const k = (min - d) / d / (wa + wb);
-          const rel = Math.hypot((a.x - a.px) - (b.x - b.px), (a.y - a.py) - (b.y - b.py)) / SUB;
-          a.x -= dx * k * wa;
-          a.y -= dy * k * wa;
-          b.x += dx * k * wb;
-          b.y += dy * k * wb;
+          const rel = Math.hypot(
+            (a.x - a.px) - (b.x - b.px),
+            (a.y - a.py) - (b.y - b.py),
+            (a.z - a.pz) - (b.z - b.pz)
+          ) / SUB;
 
-          if (rel > 900 && a.hit <= 0 && b.hit <= 0) {
+          a.x -= dx * k * wa; a.y -= dy * k * wa; a.z -= dz * k * wa;
+          b.x += dx * k * wb; b.y += dy * k * wb; b.z += dz * k * wb;
+
+          if (rel > 860 && a.hit <= 0 && b.hit <= 0) {
             a.hit = b.hit = 0.2;
-            const dmg = (rel - 900) * 0.024;
-            A.hurt(dmg, 'head', a, -dx / d, -dy / d, fx, audio, handleElfDeath, { popupText: 'WHAM!' });
-            B.hurt(dmg, 'head', b, dx / d, dy / d, fx, audio, handleElfDeath, {
+            const dmg = (rel - 860) * 0.024;
+            A.hurt(dmg, 'head', a, -dx / d, -dy / d, -dz / d, iso, fx, audio, handleElfDeath, { popupText: 'WHAM!' });
+            B.hurt(dmg, 'head', b, dx / d, dy / d, dz / d, iso, fx, audio, handleElfDeath, {
               silentSplat: true,
               noPopup: true,
             });
@@ -245,18 +296,19 @@ function collideElves() {
   }
 }
 
-// ---- Pointer Input (Mouse & Multi-Touch Pinned Grabbing) ----
-function nearestPoint(wx, wy, isTouch = false, excludeMap = null) {
+// ---- Pointer Input (Mouse & Multi-Touch Pinned 2.5D Grabbing) ----
+function nearestPoint(wx, wy, isTouch = false, excludeSet = null) {
   let best = null;
-  // Ensure generous >= 44 CSS px thumb grab radius on touchscreens across all viewport scales
   let bestDist = isTouch ? Math.max(62, 44 / Math.max(0.35, viewScale)) : 38;
-  for (let idx = elves.length - 1; idx >= 0; idx--) {
-    const e = elves[idx];
+  // Sort front-to-back so foreground elves win clicks over background elves!
+  const sorted = elves.slice().sort((a, b) => b.isoDepth - a.isoDepth);
+  for (const e of sorted) {
     if (e.alpha < 0.5) continue;
     for (let i = 0; i < e.p.length; i++) {
-      if (excludeMap && excludeMap.has(e.p[i])) continue;
+      if (excludeSet && excludeSet.has(e.p[i])) continue;
       const pt = e.p[i];
-      const d = Math.hypot(pt.x - wx, pt.y - wy) - pt.r * 0.7;
+      const scr = isoToScreen(layout.iso, pt.x, pt.y, pt.z);
+      const d = Math.hypot(scr.sx - wx, scr.sy - wy) - pt.r * 0.7;
       if (d < bestDist) {
         bestDist = d;
         best = { e, i };
@@ -271,7 +323,6 @@ function onPointerDown(ev) {
   const isTouch = ev.pointerType === 'touch';
   const pos = clientToWorld(ev.clientX, ev.clientY);
 
-  // Exclude points already held by another finger so 2 fingers can rip an elf apart!
   const heldPts = new Set();
   for (const gr of grabs.values()) heldPts.add(gr.e.p[gr.i]);
 
@@ -284,15 +335,22 @@ function onPointerDown(ev) {
   } catch {}
 
   const { e, i } = hit;
-  e.onGrab(i, fx, audio);
+  e.onGrab(i, layout.iso, fx, audio);
   const pt = e.p[i];
+  const target = computeGrabTarget3D(pos.x, pos.y, pt.r);
   grabs.set(ev.pointerId, {
     e,
     i,
     x: pt.x,
     y: pt.y,
-    tx: clamp(pos.x, pt.r + 14, worldW - 14 - pt.r),
-    ty: clamp(pos.y, layout.ceilingY + pt.r, layout.floorY + e.z - pt.r),
+    z: pt.z,
+    tx: target.x,
+    ty: target.y,
+    tz: target.z,
+    lastScrX: pos.x,
+    lastScrY: pos.y,
+    lastTime: performance.now(),
+    scrVy: 0,
   });
 
   canvas.classList.remove('can-grab');
@@ -309,9 +367,17 @@ function onPointerMove(ev) {
   const gr = grabs.get(ev.pointerId);
   if (gr) {
     ev.preventDefault();
-    const r = gr.e.p[gr.i].r;
-    gr.tx = clamp(pos.x, 14 + r, worldW - 14 - r);
-    gr.ty = clamp(pos.y, layout.ceilingY + r, layout.floorY + gr.e.z - r);
+    const now = performance.now();
+    const dtSec = Math.max(0.008, (now - gr.lastTime) * 0.001);
+    gr.scrVy = (pos.y - gr.lastScrY) / dtSec;
+    gr.lastScrX = pos.x;
+    gr.lastScrY = pos.y;
+    gr.lastTime = now;
+
+    const target = computeGrabTarget3D(pos.x, pos.y, gr.e.p[gr.i].r);
+    gr.tx = target.x;
+    gr.ty = target.y;
+    gr.tz = target.z;
     return;
   }
 
@@ -329,7 +395,6 @@ function releaseGrab(pointerId) {
   const e = gr.e;
   e.held = Math.max(0, e.held - 1);
 
-  // Unpin point unless another pointer is still holding it or it's impaled on a spike
   let stillHeld = false;
   for (const other of grabs.values()) {
     if (other.e === e && other.i === gr.i) stillHeld = true;
@@ -339,16 +404,16 @@ function releaseGrab(pointerId) {
     pt.pin = false;
   }
 
-  // Natural Verlet throw momentum clamped safely so elves never tunnel
+  // If flicked rapidly upward on screen, add crisp upward Z arc so you can lob elves into the swinging sign!
+  const recentMs = performance.now() - gr.lastTime;
+  const upwardLift = recentMs < 90 && gr.scrVy < -350 ? Math.min(950, -gr.scrVy * 0.55) : 0;
+
   for (const p of e.p) {
     if (p.pin) continue;
-    const vx = p.x - p.px;
-    const vy = p.y - p.py;
-    const v = Math.hypot(vx, vy);
-    if (v > MAX_STEP_VEL) {
-      p.px = p.x - (vx / v) * MAX_STEP_VEL;
-      p.py = p.y - (vy / v) * MAX_STEP_VEL;
+    if (upwardLift > 0) {
+      p.pz -= upwardLift * SUB;
     }
+    clampPointVel3D(p);
   }
 
   if (grabs.size === 0) {
@@ -373,7 +438,6 @@ window.addEventListener('pointermove', onPointerMove, { passive: false });
 window.addEventListener('pointerup', onPointerUp);
 window.addEventListener('pointercancel', onPointerUp);
 canvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
-// Prevent iOS Safari rubber-band scroll, pinch-zoom & double-tap zoom on the canvas + unlock audio
 canvas.addEventListener('touchstart', (ev) => {
   audio.unlock();
   ev.preventDefault();
@@ -425,15 +489,13 @@ btnClean.addEventListener('click', () => {
 // ---- 120 Hz Physics Substep + Frame Loop ----
 function getEnv() {
   return {
-    worldW,
-    floorY: layout.floorY,
-    ceilingY: layout.ceilingY,
-    walkMinX: layout.walkMinX,
-    walkMaxX: layout.walkMaxX,
+    iso: layout.iso,
+    walkBounds: layout.walkBounds,
     sign,
     workbench: layout.workbench,
     fireplace: layout.fireplace,
     sawblade: layout.sawblade,
+    spikeBox: layout.spikeBox,
     spikes: layout.spikes,
   };
 }
@@ -441,27 +503,24 @@ function getEnv() {
 function substep(env) {
   sign.update(SUB);
 
-  // Smoothly pull pinned grabbed nodes toward pointer target
+  // Pull pinned grabbed nodes smoothly toward 3D isometric pointer targets
   for (const gr of grabs.values()) {
     const pt = gr.e.p[gr.i];
     if (pt.impaledOn) {
-      // Yank directly on an impaled node to pull it free off the candy-cane spike!
-      if (Math.hypot(gr.tx - pt.x, gr.ty - pt.y) > 38) {
+      if (Math.hypot(gr.tx - pt.x, gr.ty - pt.y, gr.tz - pt.z) > 42) {
         gr.e.unimpalePoint(gr.i, fx, audio);
         pt.pin = true;
       } else {
-        gr.x = pt.x;
-        gr.y = pt.y;
+        gr.x = pt.x; gr.y = pt.y; gr.z = pt.z;
         continue;
       }
     }
     const k = Math.min(1, SUB * 28);
     gr.x += (gr.tx - gr.x) * k;
     gr.y += (gr.ty - gr.y) * k;
-    pt.px = pt.x;
-    pt.py = pt.y;
-    pt.x = gr.x;
-    pt.y = gr.y;
+    gr.z += (gr.tz - gr.z) * k;
+    pt.px = pt.x; pt.py = pt.y; pt.pz = pt.z;
+    pt.x = gr.x; pt.y = gr.y; pt.z = gr.z;
   }
 
   for (const e of elves) {
@@ -483,35 +542,36 @@ function render(time) {
     ctx.translate(sx, sy);
   }
 
-  // 1. Cozy storybook workshop interior & hazards
-  scene.renderBackground(ctx, layout, time);
+  // 1. Isometric room shell (backdrop, cutaway slab, floorboards, rug, back walls, windows, door, fairy lights)
+  scene.renderRoomShell(ctx, layout, time);
 
-  // 2. Persistent cartoon blood splatters, puddles, smears & scorch marks
+  // 2. Persistent cartoon blood splatters, puddles, drag smears & scorch marks on floor/walls
   fx.renderRoomSplatters(ctx);
 
-  // 3. Swinging centerpiece countdown sign (with its own clipped sticky blood!)
-  scene.renderCountdownSign(ctx, sign, layout.ceilingY, fx.signCanvas, time);
-
-  // 4. Elves sorted back-to-front: corpses -> standing -> held on top, depth-sorted by z
-  const order = elves.slice().sort((a, b) => {
-    const ah = a.held > 0 ? 1 : 0;
-    const bh = b.held > 0 ? 1 : 0;
-    if (ah !== bh) return ah - bh;
-    const aa = a.alive ? 1 : 0;
-    const ba = b.alive ? 1 : 0;
-    if (aa !== ba) return aa - ba;
-    return a.z - b.z;
-  });
-  for (const e of order) {
-    e.render(ctx, layout.floorY, time);
+  // 3. Depth-sorted isometric furniture/hazards + elves!
+  // Held elves & high-flying elves render cleanly above foreground furniture.
+  const drawList = scene.getDepthRenderables(layout, time);
+  for (const e of elves) {
+    const boost = e.held > 0 ? 4000 : (e.p[2].z > 120 ? 1800 : 0);
+    drawList.push({
+      depth: e.isoDepth + boost,
+      draw: (c) => e.render(c, layout.iso, time),
+    });
+  }
+  drawList.sort((a, b) => a.depth - b.depth);
+  for (const item of drawList) {
+    item.draw(ctx);
   }
 
-  // 5. Dynamic blood spray, sparks, fire, smoke & comic popups/quotes
-  fx.renderParticles(ctx);
+  // 4. Centerpiece swinging countdown sign hung above the workshop (with its own sticky blood!)
+  scene.renderCountdownSign(ctx, sign, layout.ceilingY, fx.signCanvas, time);
+
+  // 5. Dynamic 3D blood spray, sparks, fire, smoke & comic popups/head-tracking quotes
+  fx.renderParticles(ctx, layout.iso);
   fx.renderPopups(ctx);
 
   // 6. Hidden-until-first-kill swinging incident counter plaque
-  scene.renderCasualtyPlaque(ctx, layout.ceilingY, layout.isCompact);
+  scene.renderCasualtyPlaque(ctx, layout.isCompact);
 
   ctx.restore();
 }
@@ -547,9 +607,9 @@ function frame(ms) {
   for (let i = scares.length - 1; i >= 0; i--) {
     if ((scares[i].t -= dt) <= 0) scares.splice(i, 1);
   }
-  fx.update(dt, layout.floorY, worldW, sign);
+  fx.update(dt, layout.iso, sign);
 
-  // Tidy up excess old corpses gently so the room stays lively & 60fps
+  // Fade excess old corpses cleanly
   const corpses = elves.filter((e) => e.dead && e.held === 0);
   if (corpses.length > 6) {
     corpses[0].deadT = Math.max(corpses[0].deadT, 14);
@@ -561,7 +621,7 @@ function frame(ms) {
   }
   elves = elves.filter((e) => e.alpha > 0 || e.held > 0);
 
-  // Keep the workshop populated with fresh elves popping out of the chute door!
+  // Keep the workshop lively with fresh elves popping out of the chute door!
   const aliveCount = elves.filter((e) => e.alive).length;
   if (aliveCount < targetAliveCount()) {
     spawnTimer -= dt;
@@ -594,18 +654,22 @@ window.__WORKSHOP__ = {
     signAngle: sign.angle,
     signDx: sign.dx,
     layout,
-    elves: elves.map((e) => ({
-      id: e.id,
-      alive: e.alive,
-      state: e.state,
-      hp: Math.round(e.hp),
-      onFire: e.onFire,
-      bleed: e.bleed,
-      x: Math.round(e.centerX),
-      y: Math.round(e.centerY),
-      headX: Math.round(e.head.x),
-      headY: Math.round(e.head.y),
-      cutBones: e.s.filter((b) => b.cut && !b.soft).map((b) => b.kind),
-    })),
+    elves: elves.map((e) => {
+      const hs = isoToScreen(layout.iso, e.head.x, e.head.y, e.head.z);
+      const cs = isoToScreen(layout.iso, e.centerX, e.centerY, e.centerZ);
+      return {
+        id: e.id,
+        alive: e.alive,
+        state: e.state,
+        hp: Math.round(e.hp),
+        onFire: e.onFire,
+        bleed: e.bleed,
+        x: Math.round(cs.sx),
+        y: Math.round(cs.sy),
+        headX: Math.round(hs.sx),
+        headY: Math.round(hs.sy),
+        cutBones: e.s.filter((b) => b.cut && !b.soft).map((b) => b.kind),
+      };
+    }),
   }),
 };
