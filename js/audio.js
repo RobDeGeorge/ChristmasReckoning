@@ -524,6 +524,61 @@ export class WorkshopAudio {
     }
   }
 
+  // Hollow brick chimney drop slide + muffled thump
+  playChimneyDrop() {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+
+    // Descending hollow tube slide
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(420, now);
+    osc.frequency.exponentialRampToValueAtTime(115, now + 0.24);
+    g.gain.setValueAtTime(0.18, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.27);
+
+    // Mid-shaft brick rattle bonks
+    for (const delay of [0.16, 0.30]) {
+      const t = now + delay;
+      const thud = this.ctx.createOscillator();
+      const tg = this.ctx.createGain();
+      thud.type = 'sine';
+      thud.frequency.setValueAtTime(150 + Math.random() * 40, t);
+      thud.frequency.exponentialRampToValueAtTime(52, t + 0.08);
+      tg.gain.setValueAtTime(0.16, t);
+      tg.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+      thud.connect(tg);
+      tg.connect(this.ctx.destination);
+      thud.start(t);
+      thud.stop(t + 0.10);
+    }
+  }
+
+  // Fiery hearth cannon blast when an elf shoots out the bottom of the chimney!
+  playChimneyBlast() {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(180, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.22);
+    g.gain.setValueAtTime(0.32, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.25);
+
+    this.playFireWhoosh();
+  }
+
   // Descending cartoon Doppler falling whistle/wail into the starry void!
   playVoidFall() {
     if (!this._canPlaySfx()) return;

@@ -7,7 +7,7 @@
 - **Swinging Christmas countdown sign**: Counts down live to December 25th local time (and flips to `IT IS CHRISTMAS!` on Christmas Day). Throw elves up into it to make it swing, bonk, and catch splatters.
 - **2.5D Isometric Verlet ragdoll elves**: Elves roam freely across the isometric workshop floor using analytical 2-bone inverse kinematics, hammer away at toys, panic when danger strikes, tumble with full 120 Hz ragdoll physics, bowl into each other, and smoothly scramble back to their feet.
 - **Interactive workshop hazards**:
-  - **Roaring Stone Fireplace**: Toss elves into the hearth to ignite them (leaving charred scorch marks across the floorboards).
+  - **Roaring Stone Fireplace & Open Chimney**: Toss elves into the hearth to ignite them (leaving charred scorch marks across the floorboards), or dunk them down the open top of the chimney to shoot them out the hearth like flaming cannonballs.
   - **Spinning Toy Saw**: Drag or fling elves onto the workbench's circular sawblade for sparks, comic `BZZZT!` popups, and limb dismemberment.
   - **Candy-Cane Spikes (`POINTY!`)**: Skewer flying elves onto sharpened peppermint spikes—pull them off, or yank a limb to tear them apart.
   - **Toy Crusher Press (`CRUSH!`)**: Drop or fling elves onto the hydraulic anvil bed in the top-right corner to arm and slam the heavy spring-loaded ram down for a comic `SQUISH!` / `SMUSH!`.

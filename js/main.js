@@ -151,8 +151,12 @@ function computeGrabTarget3D(mx, my, r) {
 
   // Snap hover height smoothly when cursor is near the spinning Toy Saw!
   const sawScr = isoToScreen(iso, sawblade.x, sawblade.y, sawblade.z);
+  const chimScr = isoToScreen(iso, fireplace.chimCenterX, fireplace.chimCenterY, fireplace.chimTopZ);
   if (Math.hypot(mx - sawScr.sx, my - sawScr.sy) < 76) {
     hoverZ = sawblade.z + 4;
+  } else if (Math.hypot(mx - chimScr.sx, my - chimScr.sy) < 54) {
+    // Near the open top Chimney Flue!
+    hoverZ = fireplace.chimTopZ + 12;
   } else {
     // Near the roaring Fireplace hearth!
     const fpScr = isoToScreen(iso, fireplace.centerX, fireplace.centerY, fireplace.centerZ);
@@ -405,7 +409,7 @@ function nearestPoint(wx, wy, isTouch = false, excludeSet = null) {
   // Sort front-to-back so foreground elves win clicks over background elves!
   const sorted = elves.slice().sort((a, b) => b.isoDepth - a.isoDepth);
   for (const e of sorted) {
-    if (e.alpha < 0.5) continue;
+    if (e.alpha < 0.5 || e.inChimney) continue;
     for (let i = 0; i < e.p.length; i++) {
       if (excludeSet && excludeSet.has(e.p[i])) continue;
       const pt = e.p[i];
@@ -566,15 +570,25 @@ function releaseGrab(pointerId) {
       }
     }
   } else {
-    // If flicked rapidly upward on screen, add crisp upward Z arc so you can lob elves into the swinging sign or over the walls!
-    const upwardLift = recentMs < 90 && gr.scrVy < -350 ? Math.min(950, -gr.scrVy * 0.55) : 0;
+    // Check if dunked / released directly over the open Chimney Flue!
+    const fp = layout.fireplace;
+    const chimScr = isoToScreen(iso, fp.chimCenterX, fp.chimCenterY, fp.chimTopZ);
+    if (
+      e.chimneyCooldown <= 0 &&
+      Math.hypot(gr.lastScrX - chimScr.sx, gr.lastScrY - chimScr.sy) < 58
+    ) {
+      e.enterChimney(fp, iso, fx, audio, (d) => scene.triggerChimneyRumble(d));
+    } else {
+      // If flicked rapidly upward on screen, add crisp upward Z arc so you can lob elves into the swinging sign or over the walls!
+      const upwardLift = recentMs < 90 && gr.scrVy < -350 ? Math.min(950, -gr.scrVy * 0.55) : 0;
 
-    for (const p of e.p) {
-      if (p.pin) continue;
-      if (upwardLift > 0) {
-        p.pz -= upwardLift * SUB;
+      for (const p of e.p) {
+        if (p.pin) continue;
+        if (upwardLift > 0) {
+          p.pz -= upwardLift * SUB;
+        }
+        clampPointVel3D(p);
       }
-      clampPointVel3D(p);
     }
   }
 
@@ -669,6 +683,7 @@ function getEnv() {
     door: layout.door,
     doorOpen: scene.doorOpenVisual,
     onTreeShock: () => scene.triggerTreeShock(),
+    onChimneyRumble: (d) => scene.triggerChimneyRumble(d),
     onWindowBreak: handleWindowBreak,
     onPressDetect: () => scene.triggerPress(audio),
   };
@@ -729,7 +744,7 @@ function render(time) {
 
   // 0b. Behind-room void elves (thrown out windows or over back walls!) & behind-room particles
   const behindElves = elves
-    .filter((e) => e.isBehindRoom(layout.iso))
+    .filter((e) => !e.inChimney && e.isBehindRoom(layout.iso))
     .sort((a, b) => a.isoDepth - b.isoDepth);
   for (const e of behindElves) {
     e.render(ctx, layout.iso, time);
@@ -749,7 +764,7 @@ function render(time) {
   // Elves properly stand in front of, behind, or rest right on top of the workbench, saw, spikes, fireplace & press!
   const drawList = scene.getDepthRenderables(layout, time);
   for (const e of elves) {
-    if (e.isBehindRoom(layout.iso)) continue;
+    if (e.inChimney || e.isBehindRoom(layout.iso)) continue;
     const b = e.getBounds3D();
     drawList.push({
       x0: b.x0,
@@ -857,6 +872,7 @@ window.__WORKSHOP__ = {
     pressState: scene.pressState,
     pressRamZ: scene.pressRamZ,
     treeShock: scene.treeShock,
+    chimneyRumble: scene.chimneyRumble,
     windows: scene.windows.map((w) => ({ id: w.id, broken: w.broken })),
     elfCount: elves.length,
     aliveCount: elves.filter((e) => e.alive).length,
@@ -876,6 +892,7 @@ window.__WORKSHOP__ = {
         state: e.state,
         hp: Math.round(e.hp),
         onFire: e.onFire,
+        inChimney: e.inChimney,
         shockTimer: Number(e.shockTimer.toFixed(2)),
         crushedFlat: e.crushedFlat,
         windowExited: e.windowExited,

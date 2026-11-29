@@ -35,8 +35,9 @@ export class WorkshopScene {
     this.doorOpen = 0;
     this.doorHold = 0;
 
-    // Electrified Christmas tree flash timer
+    // Electrified Christmas tree flash timer & chimney rumble timer
     this.treeShock = 0;
+    this.chimneyRumble = 0;
 
     // Breakable isometric back windows
     this.windows = [
@@ -62,6 +63,10 @@ export class WorkshopScene {
 
   triggerTreeShock() {
     this.treeShock = Math.max(this.treeShock, 0.58);
+  }
+
+  triggerChimneyRumble(dur = 0.52) {
+    this.chimneyRumble = Math.max(this.chimneyRumble, dur);
   }
 
   breakWindow(id) {
@@ -170,16 +175,16 @@ export class WorkshopScene {
 
       signW = worldW < 620 ? 432 : 436;
       signH = 144;
-      signRestY = worldW < 820 ? 82 : 88;
+      signRestY = worldW < 820 ? 78 : 84;
       const signBottom = signRestY + signH * 0.5;
 
       const t = Math.max(0, Math.min(1, (worldW - 560) / 540));
-      const desiredRatio = 0.58 - t * 0.134; // ~0.58 narrow -> 0.446 desktop
-      const desiredIsoY = Math.min(0.41, isoX * desiredRatio);
+      const desiredRatio = 0.56 - t * 0.136; // ~0.56 narrow -> 0.424 desktop
+      const desiredIsoY = Math.min(0.39, isoX * desiredRatio);
 
-      const floorBottomY = worldH - Math.max(54, hudBottomWorld + slabD + 6);
-      const maxIsoYForSign = (floorBottomY - signBottom - 120) / (roomW + roomD - 116);
-      isoY = Math.max(0.26, Math.min(desiredIsoY, maxIsoYForSign));
+      const floorBottomY = worldH - Math.max(36, hudBottomWorld + slabD - 16);
+      const maxIsoYForSign = (floorBottomY - signBottom - 158) / (roomW + roomD - 116);
+      isoY = Math.max(0.25, Math.min(desiredIsoY, maxIsoYForSign));
 
       const floorSpanY = (roomW + roomD) * isoY;
       originY = floorBottomY - floorSpanY;
@@ -199,7 +204,7 @@ export class WorkshopScene {
     // HAZARD 4: High-Voltage Electrified Christmas Tree in the back corner!
     const tree = { x: 58, y: 58, r: 36, h: 124, centerZ: 56 };
 
-    // HAZARD 1: Roaring Isometric Stone Fireplace along Back-Left wall (x = 0)
+    // HAZARD 1: Roaring Isometric Stone Fireplace + open top Chimney Flue along Back-Left wall (x = 0)
     const fireplace = {
       x0: 0,
       x1: 72,
@@ -215,6 +220,13 @@ export class WorkshopScene {
       centerX: 42,
       centerY: 258,
       centerZ: 42,
+      chimX0: 0,
+      chimX1: 50,
+      chimY0: 206,
+      chimY1: 310,
+      chimTopZ: wallH,
+      chimCenterX: 25,
+      chimCenterY: 258,
     };
 
     // HAZARD 3: Festive Candy-Cane Spike Planter ("POINTY!") near front-left
@@ -311,6 +323,9 @@ export class WorkshopScene {
     this.sawAngle += dt * 21;
     if (this.treeShock > 0) {
       this.treeShock = Math.max(0, this.treeShock - dt);
+    }
+    if (this.chimneyRumble > 0) {
+      this.chimneyRumble = Math.max(0, this.chimneyRumble - dt);
     }
     if (this.pressCooldown > 0) {
       this.pressCooldown = Math.max(0, this.pressCooldown - dt);
@@ -1604,16 +1619,21 @@ export class WorkshopScene {
     const chimY0 = y0 + 26;
     const chimY1 = y1 - 26;
     const chimTop = iso.wallH;
+    const rumbling = this.chimneyRumble > 0;
+    ctx.save();
+    if (rumbling) {
+      ctx.translate((Math.random() - 0.5) * 4.5, (Math.random() - 0.5) * 2.5);
+    }
     this._isoBox(ctx, iso, x0, chimY0, mantleTop, chimX1, chimY1, chimTop, {
       top: '#7d7169', left: '#8d8078', right: '#9f938a',
     }, 2.6);
-    // Dark chimney flue recessed into top face
+    // Open dark chimney flue recessed into top face (subtle warm ember glow when rumbling!)
     this._poly(ctx, iso, [
-      [x0 + 10, chimY0 + 16, chimTop],
-      [chimX1 - 10, chimY0 + 16, chimTop],
-      [chimX1 - 10, chimY1 - 16, chimTop],
-      [x0 + 10, chimY1 - 16, chimTop],
-    ], '#2b1c17', INK, 1.8);
+      [x0 + 7, chimY0 + 11, chimTop],
+      [chimX1 - 7, chimY0 + 11, chimTop],
+      [chimX1 - 7, chimY1 - 11, chimTop],
+      [x0 + 7, chimY1 - 11, chimTop],
+    ], rumbling ? '#4a1c12' : '#241612', INK, 2.0);
     // Cute stones on chimney face
     for (const [cy0, cy1, cz0, cz1] of [
       [chimY0 + 10, chimY0 + 46, mantleTop + 10, mantleTop + 26],
@@ -1626,6 +1646,7 @@ export class WorkshopScene {
         ], '#b5aaa0', INK, 1.6);
       }
     }
+    ctx.restore();
 
     // 5. Christmas stockings hanging cleanly off the front edge of the mantelpiece!
     const stockCols = ['#d9382e', '#3c9a4c', '#d9382e'];

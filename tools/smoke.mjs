@@ -230,6 +230,21 @@ try {
   const sMid = await waitFor((s) => s.elves.some((e) => e.onFire), 1500);
   assert(sMid.elves.some((e) => e.onFire), 'expected an elf to ignite in the fireplace');
 
+  // Dunk an elf straight down the top of the Chimney Flue -> shoots out the hearth flaming!
+  const chimScr = isoProj(s0.layout.iso, fp.chimCenterX, fp.chimCenterY, fp.chimTopZ);
+  await grabElfAndDrag(
+    (s) => s.elves.find((e) => e.alive && !e.onFire && e.overFloor) || s.elves[0],
+    chimScr.sx * sc,
+    chimScr.sy * sc,
+    { holdMs: 40 }
+  );
+  const sChim = await waitFor((s) => s.chimneyRumble > 0 || s.elves.some((e) => e.inChimney), 1500);
+  assert(sChim.chimneyRumble > 0 || sChim.elves.some((e) => e.inChimney), 'expected elf to drop down the chimney');
+  await shot('desktop-chimney-drop');
+  const sChimOut = await waitFor((s) => !s.elves.some((e) => e.inChimney) && s.elves.filter((e) => e.onFire).length >= 2, 1800);
+  assert(!sChimOut.elves.some((e) => e.inChimney), 'expected elf to blast back out of the fireplace hearth');
+  await shot('desktop-chimney-blast');
+
   const saw = sMid.layout.sawblade;
   const sawScr = isoProj(sMid.layout.iso, saw.x, saw.y, saw.z);
   await grabElfAndDrag((s) => s.elves.find((e) => e.alive && !e.onFire && e.overFloor) || s.elves[0], sawScr.sx * sc, sawScr.sy * sc, { holdMs: 50 });
