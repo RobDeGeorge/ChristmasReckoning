@@ -14,6 +14,7 @@ export class WorkshopAudio {
     this.lastSignBonkTime = 0;
     this.lastZapTime = 0;
     this.lastVoidFallTime = 0;
+    this.lastCraftTime = 0;
   }
 
   unlock() {
@@ -611,6 +612,73 @@ export class WorkshopAudio {
     lfo.start(now);
     osc.stop(now + dur + 0.02);
     lfo.stop(now + dur + 0.02);
+  }
+
+  // Subtle wooden toy-maker hammer tap (only plays once audio is already unlocked!)
+  playHammerTap() {
+    if (!this.sfxEnabled || !this.ctx || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastCraftTime < 0.42) return;
+    this.lastCraftTime = now;
+
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    const base = 360 + Math.random() * 140;
+    osc.frequency.setValueAtTime(base, now);
+    osc.frequency.exponentialRampToValueAtTime(base * 0.45, now + 0.045);
+    g.gain.setValueAtTime(0.045, now);
+    g.gain.exponentialRampToValueAtTime(0.0008, now + 0.05);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.055);
+  }
+
+  // Soft metallic wrench clink / festive sparkle when finishing a toy
+  playCraftClink() {
+    if (!this.sfxEnabled || !this.ctx || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastCraftTime < 0.42) return;
+    this.lastCraftTime = now;
+
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    const base = 1180 + Math.random() * 420;
+    osc.frequency.setValueAtTime(base, now);
+    osc.frequency.exponentialRampToValueAtTime(base * 1.12, now + 0.06);
+    g.gain.setValueAtTime(0.032, now);
+    g.gain.exponentialRampToValueAtTime(0.0008, now + 0.09);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.10);
+  }
+
+  // Soft cozy mop swish while elves clean up messes (only plays once audio is unlocked)
+  playMopSoft() {
+    if (!this.sfxEnabled || !this.ctx || this.ctx.state !== 'running' || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastCraftTime < 0.45) return;
+    this.lastCraftTime = now;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(520 + Math.random() * 180, now);
+    bp.frequency.exponentialRampToValueAtTime(1450, now + 0.16);
+    bp.Q.value = 2.2;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.055, now);
+    g.gain.exponentialRampToValueAtTime(0.0008, now + 0.18);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.ctx.destination);
+    src.start(now);
+    src.stop(now + 0.19);
   }
 
   // Cheerful, slightly eerie music-box rendition of "Deck the Halls"

@@ -7,6 +7,7 @@ import {
   SUB,
   clamp,
   isoToScreen,
+  screenToIsoFloor,
   screenToIsoGrabTarget,
   sortIsoRenderables,
   setPointVel3D,
@@ -15,7 +16,7 @@ import {
 } from './physics.js';
 import { EffectsManager } from './blood.js';
 import { WorkshopAudio } from './audio.js';
-import { Elf } from './elf.js';
+import { Elf, resolveFloorPoint } from './elf.js';
 import { WorkshopScene } from './scene.js';
 
 const BASE_W = 1280;
@@ -29,7 +30,6 @@ const hintEl = document.getElementById('hint');
 const btnSpawn = document.getElementById('btn-spawn');
 const btnMusic = document.getElementById('btn-music');
 const btnSfx = document.getElementById('btn-sfx');
-const btnClean = document.getElementById('btn-clean');
 
 let worldW = BASE_W;
 let worldH = BASE_H;
@@ -46,6 +46,23 @@ let scares = [];
 let layout = scene.getLayout(worldW, worldH);
 let spawnTimer = 0;
 let hasEverGrabbed = false;
+let workshopThreat = 0;
+
+// Tracked pointer state in world & 3D isometric floor coordinates for elf awareness & cover flushing
+const pointerState = {
+  active: false,
+  inRoom: false,
+  worldX: 0,
+  worldY: 0,
+  floorX: 260,
+  floorY: 260,
+  speed: 0,
+  lastTime: 0,
+};
+
+function raiseThreat(seconds = 10) {
+  workshopThreat = Math.max(workshopThreat, seconds);
+}
 
 // Active pointer grabs: pointerId -> { e, i, x, y, z, tx, ty, tz, lastScrX, lastScrY, scrVx, scrVy }
 const grabs = new Map();
@@ -63,7 +80,6 @@ function syncHudLabels() {
   btnSfx.querySelector('.btn-label').textContent = narrow
     ? (audio.sfxEnabled ? 'SFX' : 'Muted')
     : (audio.sfxEnabled ? 'SFX: On' : 'SFX: Off');
-  btnClean.querySelector('.btn-label').textContent = narrow ? 'Tidy' : 'Tidy Up';
 }
 
 function computeViewport() {
@@ -117,8 +133,9 @@ function computeViewport() {
     const { roomW, roomD, roomH } = layout.iso;
     for (const e of elves) {
       if (!e.isOverFloor(layout.iso)) continue;
-      e.x = clamp(e.x, layout.walkBounds.minX, layout.walkBounds.maxX);
-      e.y = clamp(e.y, layout.walkBounds.minY, layout.walkBounds.maxY);
+      const safe = resolveFloorPoint(e.x, e.y, layout.walkBounds, layout.obstacles, 12);
+      e.x = safe.x;
+      e.y = safe.y;
       for (const pt of e.p) {
         if (pt.impaledOn) {
           pt.impaledOn = null;
@@ -221,7 +238,8 @@ function handleWindowBreak(win, pt, elf) {
   fx.burstGlass3D(wx, wy, midZ, dirX, dirY, 28);
   const scr = isoToScreen(iso, wx, wy, midZ);
   fx.addImpactPopup(scr.sx, scr.sy - 16, 'CRASH!', '#8ee8ff');
-  scares.push({ x: wx + (win.wall === 'left' ? 40 : 0), y: wy + (win.wall === 'right' ? 40 : 0), t: 2.4 });
+  scares.push({ x: wx + (win.wall === 'left' ? 40 : 0), y: wy + (win.wall === 'right' ? 40 : 0), t: 2.6 });
+  raiseThreat(9.5);
   if (elf && elf.alive) {
     audio.playScream(1.25);
   }
@@ -248,17 +266,19 @@ function handlePressSlam() {
     }
   }
   if (crushedAny) {
-    scares.push({ x: press.centerX, y: press.centerY, t: 2.6 });
+    scares.push({ x: press.centerX, y: press.centerY, t: 2.8 });
+    raiseThreat(10.5);
   }
 }
 
 function handleElfDeath(deadElf) {
   scene.addCasualty(audio);
-  scares.push({ x: deadElf.p[2].x, y: deadElf.p[2].y, t: 2.8 });
+  raiseThreat(11.5);
+  scares.push({ x: deadElf.p[2].x, y: deadElf.p[2].y, t: 3.2 });
   for (const other of elves) {
     if (other !== deadElf && other.alive) {
       const dist = Math.hypot(other.centerX - deadElf.centerX, other.centerY - deadElf.centerY);
-      if (dist < 320) {
+      if (dist < 380) {
         other.scare(deadElf.centerX, deadElf.centerY, layout.iso, fx, audio);
       }
     }
@@ -268,20 +288,70 @@ function handleElfDeath(deadElf) {
 function spawnInitialElves() {
   elves = [];
   scares = [];
+  workshopThreat = 0;
   const count = targetAliveCount();
-  const wb = layout.walkBounds;
-  const press = layout.press;
+  const stations = layout.stations || [];
+
+  // Curated opening assignments so the unattended workshop IMMEDIATELY feels alive & busy!
+  const starterOrder = [
+    'wb_train',
+    'crate_pack',
+    'wb_saw',
+    'tree_decor',
+    'press_tune',
+    'rug_craft_1',
+    'door_list',
+    'wb_side',
+    'rug_craft_2',
+  ];
+
   for (let i = 0; i < count; i++) {
-    const a = (i / count) * Math.PI * 2 + Math.random() * 0.6;
-    const rad = 50 + Math.random() * 95;
-    const cx = (wb.minX + wb.maxX) * 0.48;
-    const cy = (wb.minY + wb.maxY) * 0.52;
-    let x = clamp(cx + Math.cos(a) * rad, wb.minX + 12, wb.maxX - 36);
-    let y = clamp(cy + Math.sin(a) * rad, wb.minY + 12, wb.maxY - 12);
-    if (press && x > press.x0 - 28 && x < press.x1 + 28 && y > press.y0 - 28 && y < press.y1 + 28) {
-      x = press.x0 - 36;
+    const stId = starterOrder[i % starterOrder.length];
+    const st = stations.find((s) => s.id === stId);
+    let elf;
+    if (st && i < 4) {
+      // First 4 elves start already at key stations (hammering train, sawing wood, packing crate, crafting on rug!)
+      const tool = st.tools && st.tools.length > 0 ? st.tools[0] : null;
+      elf = new Elf(st.x, st.y, {
+        heading: st.face,
+        prop: tool,
+        stationId: st.id,
+        workKind: st.kind,
+      });
+      elf.state = 'work';
+      elf.aiMode = 'working';
+      elf.moving = false;
+      elf.workPoint = st.workPoint;
+      elf.goalX = st.x;
+      elf.goalY = st.y;
+      elf.goalFace = st.face;
+      elf.stateTimer = 2.6 + Math.random() * 4.2;
+      elf.workActionCooldown = 0.25 + Math.random() * 0.5;
+    } else if (st) {
+      // Remaining elves start walking across the shop toward their first station (some carrying gifts/tools!)
+      const angle = (i / Math.max(1, count)) * Math.PI * 2 + 0.5;
+      const sx = 270 + Math.cos(angle) * (65 + Math.random() * 55);
+      const sy = 275 + Math.sin(angle) * (65 + Math.random() * 55);
+      const safe = resolveFloorPoint(sx, sy, layout.walkBounds, layout.obstacles, 18);
+      const carrying = st.isDelivery && Math.random() < 0.7;
+      const tool = carrying ? 'gift' : (st.tools && st.tools.length > 0 ? st.tools[0] : null);
+      elf = new Elf(safe.x, safe.y, {
+        heading: Math.atan2(st.y - safe.y, st.x - safe.x),
+        prop: tool,
+        stationId: st.id,
+        workKind: st.kind,
+      });
+      elf.carryingGift = carrying;
+      elf.workPoint = st.workPoint;
+      elf.goalX = st.x;
+      elf.goalY = st.y;
+      elf.goalFace = st.face;
+      elf.aiMode = carrying ? 'deliver' : 'to_station';
+    } else {
+      const safe = resolveFloorPoint(260 + (i - 3) * 32, 270, layout.walkBounds, layout.obstacles, 18);
+      elf = new Elf(safe.x, safe.y);
     }
-    elves.push(new Elf(x, y));
+    elves.push(elf);
   }
 }
 
@@ -455,6 +525,8 @@ function onPointerDown(ev) {
 
   const { e, i } = hit;
   e.onGrab(i, layout.iso, fx, audio);
+  raiseThreat(8.5);
+  scares.push({ x: e.centerX, y: e.centerY, t: 2.2 });
   const pt = e.p[i];
   const target = computeGrabTarget3D(pos.x, pos.y, pt.r);
   grabs.set(ev.pointerId, {
@@ -482,8 +554,31 @@ function onPointerDown(ev) {
   }
 }
 
+function updatePointerFloor(pos) {
+  if (layout.counterOnly) {
+    pointerState.active = false;
+    pointerState.inRoom = false;
+    return;
+  }
+  const now = performance.now();
+  const dtSec = pointerState.lastTime > 0 ? Math.max(0.008, (now - pointerState.lastTime) * 0.001) : 0.016;
+  const fl = screenToIsoFloor(layout.iso, pos.x, pos.y, 26);
+  const instSpd = pointerState.active
+    ? Math.hypot(fl.x - pointerState.floorX, fl.y - pointerState.floorY) / dtSec
+    : 0;
+  pointerState.speed = pointerState.speed * 0.45 + Math.min(2400, instSpd) * 0.55;
+  pointerState.worldX = pos.x;
+  pointerState.worldY = pos.y;
+  pointerState.floorX = fl.x;
+  pointerState.floorY = fl.y;
+  pointerState.active = true;
+  pointerState.inRoom = fl.x >= -12 && fl.x <= layout.iso.roomW + 12 && fl.y >= -12 && fl.y <= layout.iso.roomD + 12;
+  pointerState.lastTime = now;
+}
+
 function onPointerMove(ev) {
   const pos = clientToWorld(ev.clientX, ev.clientY);
+  updatePointerFloor(pos);
   const gr = grabs.get(ev.pointerId);
   if (gr) {
     ev.preventDefault();
@@ -564,9 +659,15 @@ function releaseGrab(pointerId) {
     for (const p of e.p) {
       if (p.pin) continue;
       if (windowThrow.wall === 'left') {
-        setPointVel3D(p, -outSpd, (midA - p.y) * 2.8, Math.max(180, (midZ - p.z) * 2.8 + 190));
+        const flightT = clamp(Math.max(0.08, p.x / outSpd), 0.08, 0.36);
+        const vy = clamp((midA - p.y) / flightT, -780, 780);
+        const vz = Math.max(180, (midZ - p.z) / flightT + 1200 * flightT);
+        setPointVel3D(p, -outSpd, vy, Math.min(920, vz));
       } else {
-        setPointVel3D(p, (midA - p.x) * 2.8, -outSpd, Math.max(180, (midZ - p.z) * 2.8 + 190));
+        const flightT = clamp(Math.max(0.08, p.y / outSpd), 0.08, 0.36);
+        const vx = clamp((midA - p.x) / flightT, -780, 780);
+        const vz = Math.max(180, (midZ - p.z) / flightT + 1200 * flightT);
+        setPointVel3D(p, vx, -outSpd, Math.min(920, vz));
       }
     }
   } else {
@@ -613,6 +714,13 @@ canvas.addEventListener('pointerdown', onPointerDown, { passive: false });
 window.addEventListener('pointermove', onPointerMove, { passive: false });
 window.addEventListener('pointerup', onPointerUp);
 window.addEventListener('pointercancel', onPointerUp);
+canvas.addEventListener('pointerleave', () => {
+  if (grabs.size === 0) {
+    pointerState.active = false;
+    pointerState.inRoom = false;
+    pointerState.speed = 0;
+  }
+});
 canvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
 canvas.addEventListener('touchstart', (ev) => {
   audio.unlock();
@@ -621,8 +729,20 @@ canvas.addEventListener('touchstart', (ev) => {
 canvas.addEventListener('touchmove', (ev) => {
   ev.preventDefault();
 }, { passive: false });
-canvas.addEventListener('touchend', () => audio.unlock(), { passive: true });
-window.addEventListener('blur', releaseAllGrabs);
+canvas.addEventListener('touchend', () => {
+  audio.unlock();
+  if (grabs.size === 0) {
+    pointerState.active = false;
+    pointerState.inRoom = false;
+    pointerState.speed = 0;
+  }
+}, { passive: true });
+window.addEventListener('blur', () => {
+  releaseAllGrabs();
+  pointerState.active = false;
+  pointerState.inRoom = false;
+  pointerState.speed = 0;
+});
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) releaseAllGrabs();
 });
@@ -653,22 +773,18 @@ btnSfx.addEventListener('click', () => {
   syncHudLabels();
 });
 
-btnClean.addEventListener('click', () => {
-  audio.unlock();
-  audio.playMop();
-  releaseAllGrabs();
-  fx.clearAll();
-  scene.resetCasualties();
-  scene.resetWindows();
-  scene.resetPress();
-  spawnInitialElves();
-});
-
 // ---- 120 Hz Physics Substep + Frame Loop ----
 function getEnv() {
   return {
     iso: layout.iso,
     walkBounds: layout.walkBounds,
+    obstacles: layout.obstacles,
+    stations: layout.stations,
+    hidingSpots: layout.hidingSpots,
+    messes: fx.messes,
+    elves,
+    pointer: pointerState,
+    workshopThreat,
     sign,
     tree: layout.tree,
     workbench: layout.workbench,
@@ -677,6 +793,7 @@ function getEnv() {
     spikeBox: layout.spikeBox,
     spikes: layout.spikes,
     press: layout.press,
+    toyCrate: layout.toyCrate,
     pressRamZ: scene.pressRamZ,
     pressState: scene.pressState,
     windows: layout.windows,
@@ -685,6 +802,7 @@ function getEnv() {
     onTreeShock: () => scene.triggerTreeShock(),
     onChimneyRumble: (d) => scene.triggerChimneyRumble(d),
     onWindowBreak: handleWindowBreak,
+    onRepairWindow: (id) => scene.repairWindow(id),
     onPressDetect: () => scene.triggerPress(audio),
   };
 }
@@ -820,6 +938,13 @@ function frame(ms) {
 
   scene.update(dt, layout.counterOnly ? null : handlePressSlam);
   if (!layout.counterOnly) {
+    if (grabs.size > 0) {
+      workshopThreat = Math.max(workshopThreat, 6.0);
+    } else if (workshopThreat > 0) {
+      workshopThreat = Math.max(0, workshopThreat - dt);
+    }
+    pointerState.speed *= Math.pow(0.015, dt);
+
     for (const e of elves) {
       e.update(dt, t, env, scares, grabs, fx, audio, handleElfDeath);
     }
@@ -877,6 +1002,8 @@ window.__WORKSHOP__ = {
     elfCount: elves.length,
     aliveCount: elves.filter((e) => e.alive).length,
     casualties: scene.casualties,
+    workshopThreat: Number(workshopThreat.toFixed(2)),
+    messCount: fx.messes.length,
     grabCount: grabs.size,
     particleCount: fx.particles.length,
     popupCount: fx.popups.length,
@@ -890,6 +1017,13 @@ window.__WORKSHOP__ = {
         id: e.id,
         alive: e.alive,
         state: e.state,
+        aiMode: e.aiMode,
+        stationId: e.stationId,
+        workKind: e.workKind,
+        cleaning: Boolean(e.cleanupTarget),
+        hidingSpotId: e.hidingSpotId,
+        prop: e.prop,
+        crouch: Number(e.crouch.toFixed(2)),
         hp: Math.round(e.hp),
         onFire: e.onFire,
         inChimney: e.inChimney,
@@ -901,6 +1035,8 @@ window.__WORKSHOP__ = {
         impaled: e.hasImpaledPoint,
         bleed: e.bleed,
         z: Math.round(e.p[2].z),
+        floorX: Math.round(e.x),
+        floorY: Math.round(e.y),
         x: Math.round(cs.sx),
         y: Math.round(cs.sy),
         headX: Math.round(hs.sx),

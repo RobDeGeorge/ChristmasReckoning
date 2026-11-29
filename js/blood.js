@@ -67,6 +67,8 @@ export class EffectsManager {
     this.particles = [];
     this.drips = [];
     this.popups = [];
+    this.messes = [];
+    this.nextMessId = 1;
     this.screenShake = 0;
   }
 
@@ -98,7 +100,105 @@ export class EffectsManager {
     this.particles.length = 0;
     this.drips.length = 0;
     this.popups.length = 0;
+    this.messes.length = 0;
     this.screenShake = 0;
+  }
+
+  // Record/cluster a persistent blood or scorch mess so calm elves can walk over and mop it up!
+  _recordMess(target, x, y, radius = 14) {
+    const mergeDist = target === 'floor' ? 115 : 95;
+    for (const m of this.messes) {
+      if (m.target === target && Math.hypot(m.x - x, m.y - y) < mergeDist) {
+        m.x = m.x * 0.72 + x * 0.28;
+        m.y = m.y * 0.72 + y * 0.28;
+        m.radius = Math.min(58, Math.max(m.radius, radius) + 3.5);
+        m.cleaned = Math.max(0, m.cleaned - 0.2);
+        return;
+      }
+    }
+    if (this.messes.length >= 12) {
+      // Merge into nearest existing mess on same target if already crowded
+      let nearest = null;
+      let bestD = Infinity;
+      for (const m of this.messes) {
+        if (m.target !== target) continue;
+        const d = Math.hypot(m.x - x, m.y - y);
+        if (d < bestD) { bestD = d; nearest = m; }
+      }
+      if (nearest) {
+        nearest.radius = Math.min(64, nearest.radius + 5);
+        nearest.cleaned = 0;
+        return;
+      }
+    }
+    this.messes.push({
+      id: this.nextMessId++,
+      target,
+      x,
+      y,
+      radius: Math.max(18, Math.min(54, radius * 1.5)),
+      cleaned: 0,
+    });
+  }
+
+  // Gradually scrub a tracked mess away using soft destination-out strokes!
+  scrubMess(messId, stepAmount = 0.36) {
+    const idx = this.messes.findIndex((m) => m.id === messId);
+    if (idx === -1) return true;
+    const m = this.messes[idx];
+    m.cleaned = Math.min(1, m.cleaned + stepAmount);
+
+    const ctx = m.target === 'floor'
+      ? this.floorCtx
+      : m.target === 'wallLeft'
+        ? this.wallLeftCtx
+        : m.target === 'wallRight'
+          ? this.wallRightCtx
+          : m.target === 'door'
+            ? this.doorCtx
+            : this.signCtx;
+
+    const wipeR = Math.max(66, m.radius * (2.6 + m.cleaned * 1.0));
+    const ox = m.x + rand(-10, 10);
+    const oy = m.y + rand(-10, 10);
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-out';
+    const grad = ctx.createRadialGradient(ox, oy, wipeR * 0.22, ox, oy, wipeR);
+    grad.addColorStop(0, m.cleaned >= 0.95 ? 'rgba(0,0,0,1)' : 'rgba(0,0,0,0.72)');
+    grad.addColorStop(0.7, 'rgba(0,0,0,0.45)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(ox, oy, wipeR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Also clear any active drips near this scrubbed spot
+    for (let i = this.drips.length - 1; i >= 0; i--) {
+      const d = this.drips[i];
+      if (d.target === m.target && Math.hypot(d.x - m.x, d.y - m.y) < wipeR) {
+        this.drips.splice(i, 1);
+      }
+    }
+
+    if (m.cleaned >= 1) {
+      const target = m.target;
+      this.messes.splice(idx, 1);
+      // If that was the last tracked mess on this surface, do a sparkling finish pass so zero stray specks remain!
+      if (!this.messes.some((other) => other.target === target)) {
+        if (target === 'floor') this.floorCtx.clearRect(0, 0, this.roomW, this.roomD);
+        else if (target === 'wallLeft') this.wallLeftCtx.clearRect(0, 0, this.roomD, this.wallH);
+        else if (target === 'wallRight') this.wallRightCtx.clearRect(0, 0, this.roomW, this.wallH);
+        else if (target === 'door') this.doorCtx.clearRect(0, 0, this.doorW, this.doorH);
+        else if (target === 'sign') this.signCtx.clearRect(0, 0, this.signCanvas.width, this.signCanvas.height);
+        for (let i = this.drips.length - 1; i >= 0; i--) {
+          if (this.drips[i].target === target) this.drips.splice(i, 1);
+        }
+      }
+      return true;
+    }
+    return false;
   }
 
   shake(amount) {
@@ -234,6 +334,7 @@ export class EffectsManager {
     ctx.clip();
     this._drawSplat(ctx, u, dv, radius, vx, vy, 0.93, 1.0);
     ctx.restore();
+    this._recordMess('door', u, dv, radius);
 
     if (spawnDrip && radius > 5 && this.drips.length < 110) {
       const count = radius > 11 ? 2 : 1;
@@ -259,6 +360,7 @@ export class EffectsManager {
     const fvx = 0.5 * (svx / ix + svy / iy);
     const fvy = 0.5 * (svy / iy - svx / ix);
     this._drawSplat(this.floorCtx, rx, ry, radius * 1.15, fvx, fvy, 0.90, 1.0);
+    this._recordMess('floor', rx, ry, radius);
   }
 
   // Splat onto either back wall in room-local wall coordinates (locked to timber planks across resizes!).
@@ -272,6 +374,7 @@ export class EffectsManager {
     if (!isBackRight) {
       // Back-Left wall (x = 0, coords (ry, wallH - rz))
       this._drawSplat(this.wallLeftCtx, ry, dv, radius * 1.05, svx, svy, 0.92, 1.0);
+      this._recordMess('wallLeft', ry, dv, radius);
       if (spawnDrip && radius > 5 && this.drips.length < 110) {
         const count = radius > 11 ? 2 : 1;
         for (let i = 0; i < count; i++) {
@@ -318,8 +421,10 @@ export class EffectsManager {
       ctx.clip('evenodd');
       this._drawSplat(ctx, rx, dv, radius * 1.05, svx, svy, 0.92, 1.0);
       ctx.restore();
+      if (!insideArch) this._recordMess('wallRight', rx, dv, radius);
     } else {
       this._drawSplat(this.wallRightCtx, rx, dv, radius * 1.05, svx, svy, 0.92, 1.0);
+      this._recordMess('wallRight', rx, dv, radius);
     }
 
     if (spawnDrip && !insideArch && radius > 5 && this.drips.length < 110) {
@@ -352,6 +457,7 @@ export class EffectsManager {
     const cx = localX + this.signW * 0.5;
     const cy = localY + this.signH * 0.5;
     this._drawSplat(this.signCtx, cx, cy, radius, vx, vy, 0.94, 1.0);
+    this._recordMess('sign', cx, cy, radius);
     if (radius > 5 && this.drips.length < 110) {
       this.drips.push({
         target: 'sign',
@@ -378,6 +484,7 @@ export class EffectsManager {
     ctx.lineTo(rx2, ry2);
     ctx.stroke();
     ctx.restore();
+    this._recordMess('floor', (rx1 + rx2) * 0.5, (ry1 + ry2) * 0.5, width + 4);
   }
 
   scorchFloor(iso, rx, ry, radius) {
@@ -394,6 +501,7 @@ export class EffectsManager {
     ctx.arc(0, 0, r, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
+    this._recordMess('floor', rx, ry, radius);
   }
 
   poolFloor(iso, rx, ry, radius) {
@@ -406,6 +514,7 @@ export class EffectsManager {
     ctx.arc(rx, ry, r, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
+    this._recordMess('floor', rx, ry, radius);
   }
 
   // 3D isometric burst of flying cartoon blood droplets
@@ -582,6 +691,74 @@ export class EffectsManager {
         maxLife: 0.6,
         color,
         gravity: 90,
+      });
+    }
+  }
+
+  // Cheerful wood chips / sawdust puffs when elves saw planks or hammer toys!
+  emitSawdust3D(rx, ry, rz, count = 5) {
+    const woodCols = ['#f3d29b', '#e2b26e', '#c98e49', '#fff0cf'];
+    for (let i = 0; i < count && this.particles.length < 540; i++) {
+      const a = rand(0, Math.PI * 2);
+      const spd = rand(45, 165);
+      this.particles.push({
+        type: 'craft',
+        x: rx + rand(-6, 6),
+        y: ry + rand(-6, 6),
+        z: Math.max(4, rz + rand(-3, 5)),
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        vz: rand(70, 210),
+        r: rand(2.0, 3.6),
+        life: rand(0.28, 0.58),
+        maxLife: 0.58,
+        color: pick(woodCols),
+        gravity: 880,
+      });
+    }
+  }
+
+  // Tiny festive paint flecks or magical craft glints while painting / wrapping / hammering toys!
+  emitCraftSparkle3D(rx, ry, rz, color = '#ffe066', count = 4) {
+    for (let i = 0; i < count && this.particles.length < 540; i++) {
+      const a = rand(0, Math.PI * 2);
+      const spd = rand(28, 105);
+      this.particles.push({
+        type: 'craft',
+        x: rx + rand(-8, 8),
+        y: ry + rand(-8, 8),
+        z: Math.max(4, rz + rand(-4, 8)),
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        vz: rand(55, 145),
+        r: rand(2.0, 3.4),
+        life: rand(0.26, 0.52),
+        maxLife: 0.52,
+        color,
+        gravity: 420,
+      });
+    }
+  }
+
+  // Cheerful iridescent soap bubbles floating up while elves mop up the workshop!
+  emitSoapBubbles3D(rx, ry, rz, count = 4) {
+    const cols = ['#dff7ff', '#b8eeff', '#ffffff', '#c8f4ff'];
+    for (let i = 0; i < count && this.particles.length < 540; i++) {
+      const a = rand(0, Math.PI * 2);
+      const spd = rand(18, 65);
+      this.particles.push({
+        type: 'bubble',
+        x: rx + rand(-14, 14),
+        y: ry + rand(-14, 14),
+        z: Math.max(4, rz + rand(0, 12)),
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        vz: rand(35, 85),
+        r: rand(3.2, 6.2),
+        life: rand(0.55, 1.15),
+        maxLife: 1.15,
+        color: pick(cols),
+        gravity: -25,
       });
     }
   }
@@ -889,6 +1066,28 @@ export class EffectsManager {
         }
         ctx.fill();
         ctx.stroke();
+      } else if (p.type === 'craft') {
+        ctx.fillStyle = p.color;
+        ctx.strokeStyle = '#2a1710';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.arc(scr.sx, scr.sy, Math.max(1.2, p.r), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else if (p.type === 'bubble') {
+        ctx.fillStyle = p.color;
+        ctx.globalAlpha *= 0.65;
+        ctx.beginPath();
+        ctx.arc(scr.sx, scr.sy, Math.max(1.8, p.r), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = Math.min(1, alpha * 0.9);
+        ctx.strokeStyle = '#6ec8e8';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(scr.sx - p.r * 0.32, scr.sy - p.r * 0.32, Math.max(0.8, p.r * 0.28), 0, Math.PI * 2);
+        ctx.fill();
       } else {
         ctx.fillStyle = p.color;
         ctx.beginPath();

@@ -28,6 +28,24 @@ const SKIN_TONES = ['#ffd6b5', '#f5be95', '#e4a374', '#ffe1c6'];
 const HAIR_COLORS = ['#6b3e26', '#d48c3b', '#3b2416', '#b84624', '#e8c05a'];
 
 const CHEERFUL_LINES = ['♪', '♫', 'Ho ho!', 'Almost done!', 'Paint!', 'Toy time!'];
+const WORK_LINES = {
+  hammer_train: ['Tap tap!', 'Choo choo!', 'Almost done!', 'Nailed it!', 'Tight fit!'],
+  saw_wood: ['Measure twice!', 'Watch the fingers!', 'Smooth cut!', 'Nice grain!'],
+  hammer_bench: ['Fixin\' up!', 'Tap tap!', 'Solid wood!', 'Tighten up!'],
+  tune_press: ['All oiled up!', 'Tighten bolt!', 'Heavy duty!', 'Stamp ready!'],
+  pack_crate: ['Packed tight!', 'Nice bow!', 'Ready for Santa!', 'Special delivery!'],
+  decorate_tree: ['So sparkly!', 'Mind the wire!', 'Needs tinsel!', 'Ho ho!'],
+  warm_fire: ['So cozy!', 'Warm paws!', 'Toasty fire!', 'Brrr outside!'],
+  check_list: ['Checking twice!', 'On schedule!', 'Nice list!', 'Next batch!'],
+  floor_craft: ['Paint time!', '♪', '♫', 'Toy time!', 'Pretty ribbon!'],
+  deliver: ['Coming through!', 'Fresh toy!', 'Special delivery!', '♪'],
+  fix_window: ['Drafty in here!', 'New glass!', 'Glazing it up!', 'Good as new!'],
+  mop_mess: ['Mop mop mop!', 'Who spilled jam?!', 'Spotless!', 'Nothing to see!', 'Sparkling!'],
+  clear_corpse: ['Tidying up...', 'Sweep sweep!', 'Back to normal!', 'Nothing happened!'],
+};
+const HIDE_LINES = ['Shhh...', 'Hide!!', "Don't see me!", 'Stay low!', 'Quiet...'];
+const PEEK_LINES = ['Coast clear?', 'Is it gone?', 'Psst...', 'Still there?!'];
+const FLUSH_LINES = ['FOUND ME!!', 'ABORT!!', 'SCATTER!!', 'EEK!!', 'RUN!!'];
 const GRAB_LINES = ['EEK!', 'HEY!!', 'PUT ME DOWN!', 'SANTA?!', 'NOOO!', 'MY HAT!'];
 const PANIC_LINES = ['AAAH!!', 'HR!!', 'NOT AGAIN!', 'RUN!!', 'SANTA HELP!', 'OH NO!!'];
 const FIRE_LINES = ['HOT!!', 'FIRE!!', 'TOASTY!', 'AAAHH!!'];
@@ -61,6 +79,61 @@ function rand(min, max) {
   return min + Math.random() * (max - min);
 }
 
+function angleDiff(target, current) {
+  return Math.atan2(Math.sin(target - current), Math.cos(target - current));
+}
+
+// Push a floor coordinate (x, y) cleanly outside all solid workshop obstacles and inside room bounds
+export function resolveFloorPoint(x, y, walkBounds, obstacles, pad = 12) {
+  let rx = clamp(x, walkBounds.minX, walkBounds.maxX);
+  let ry = clamp(y, walkBounds.minY, walkBounds.maxY);
+  if (!obstacles) return { x: rx, y: ry };
+
+  for (let pass = 0; pass < 2; pass++) {
+    for (const obs of obstacles) {
+      if (obs.kind === 'circle') {
+        const dx = rx - obs.x;
+        const dy = ry - obs.y;
+        const minD = obs.r + pad;
+        const d = Math.hypot(dx, dy);
+        if (d < minD) {
+          let ang = d > 1e-4 ? Math.atan2(dy, dx) : Math.PI * 0.25;
+          let candX = obs.x + Math.cos(ang) * minD;
+          let candY = obs.y + Math.sin(ang) * minD;
+          // If radial escape hits the back corner wall behind the tree, escape out toward the open room!
+          if (candX < walkBounds.minX || candX > walkBounds.maxX || candY < walkBounds.minY || candY > walkBounds.maxY) {
+            const openAng = Math.atan2(260 - obs.y, 260 - obs.x);
+            candX = obs.x + Math.cos(openAng) * minD;
+            candY = obs.y + Math.sin(openAng) * minD;
+          }
+          rx = candX;
+          ry = candY;
+        }
+      } else {
+        const x0 = obs.x0 - pad;
+        const x1 = obs.x1 + pad;
+        const y0 = obs.y0 - pad;
+        const y1 = obs.y1 + pad;
+        if (rx > x0 && rx < x1 && ry > y0 && ry < y1) {
+          // Only escape through obstacle sides that actually lie inside the walkable room!
+          const dL = x0 >= walkBounds.minX ? (rx - x0) : Infinity;
+          const dR = x1 <= walkBounds.maxX ? (x1 - rx) : Infinity;
+          const dT = y0 >= walkBounds.minY ? (ry - y0) : Infinity;
+          const dB = y1 <= walkBounds.maxY ? (y1 - ry) : Infinity;
+          const m = Math.min(dL, dR, dT, dB);
+          if (m === dL) rx = x0;
+          else if (m === dR) rx = x1;
+          else if (m === dT) ry = y0;
+          else if (m === dB) ry = y1;
+        }
+      }
+    }
+    rx = clamp(rx, walkBounds.minX, walkBounds.maxX);
+    ry = clamp(ry, walkBounds.minY, walkBounds.maxY);
+  }
+  return { x: rx, y: ry };
+}
+
 let nextElfId = 1;
 
 export class Elf {
@@ -78,9 +151,9 @@ export class Elf {
     this.heading = opts.heading ?? rand(0, Math.PI * 2);
     this.dir = Math.cos(this.heading) - Math.sin(this.heading) >= 0 ? 1 : -1;
     this.phase = rand(0, Math.PI * 2);
-    this.speed = rand(52, 76);
+    this.speed = rand(56, 78);
 
-    // State machine: 'walk' | 'work' | 'panic' | 'rag' | 'up'
+    // State machine: 'walk' | 'work' | 'panic' | 'hide' | 'rag' | 'up'
     this.state = opts.spawnDrop ? 'rag' : 'walk';
     this.stateTimer = rand(1.6, 4.4);
     this.pause = 0;
@@ -90,8 +163,34 @@ export class Elf {
     this.upT = 0;
     this.from = null;
     this.speechCooldown = rand(1.4, 4.8);
-    this.prop = Math.random() < 0.42 ? (Math.random() < 0.55 ? 'hammer' : 'gift') : null;
+    this.prop = opts.prop ?? (Math.random() < 0.42 ? (Math.random() < 0.55 ? 'hammer' : 'gift') : null);
     this.giftColor = pick(['#e03c31', '#3b8ec4', '#f4c542', '#94489e']);
+    this.paintColor = pick(['#e03c31', '#3b8ec4', '#f4c542', '#4cd964', '#94489e']);
+
+    // Smart Workshop & Hiding AI state
+    this.aiMode = 'idle'; // 'to_station' | 'working' | 'deliver' | 'wander' | 'to_hide' | 'hiding' | 'evade'
+    this.stationId = opts.stationId ?? null;
+    this.workKind = opts.workKind ?? null;
+    this.workPoint = null;
+    this.cleanupTarget = null;
+    this.carryingGift = false;
+    this.workActionCooldown = rand(0.25, 0.65);
+    this.hidingSpotId = null;
+    this.hideTimer = 0;
+    this.crouch = 0;
+    this.peek = 0;
+    this.peekPhase = rand(0, Math.PI * 2);
+    this.compromisedSpots = new Map();
+    this.cursorNotice = 0;
+    this.goalX = x;
+    this.goalY = y;
+    this.goalFace = null;
+    this.stuckTimer = 0;
+    this.lastPosX = x;
+    this.lastPosY = y;
+    this.avoidTurnDir = (this.id % 2 === 0 ? 1 : -1);
+    this.smoothSteerX = Math.cos(this.heading);
+    this.smoothSteerY = Math.sin(this.heading);
 
     // Health, gore, fire, impalement & lifecycle
     this.hp = 100;
@@ -250,7 +349,7 @@ export class Elf {
     return { x0, x1, y0, y1, z0: Math.max(-420, z0), z1 };
   }
 
-  // 3D analytical 2-bone IK pose for standing / walking / working / panicking across the iso floor!
+  // 3D analytical 2-bone IK pose for standing / walking / working / hiding / panicking across the iso floor!
   pose(t) {
     const L = this.L;
     const fx = Math.cos(this.heading);
@@ -267,9 +366,11 @@ export class Elf {
     const ph = this.phase;
     const T = this.tp;
     const fr = 0.06 * L;
-    const scared = this.fear > 0 || this.state === 'panic' || this.onFire;
-    const working = this.state === 'work' && !scared;
-    const moving = this.moving && !working;
+    const hiding = this.state === 'hide' && !this.onFire;
+    const scared = !hiding && (this.fear > 0 || this.state === 'panic' || this.onFire);
+    const working = this.state === 'work' && !scared && !hiding;
+    const moving = this.moving && !working && !hiding;
+    const effCrouch = this.crouch * (1 - this.peek * 0.42);
 
     const stride = moving ? (scared ? 0.14 : 0.115) * L : 0.03 * L;
     const lift = moving ? (scared ? 0.085 : 0.065) * L : 0;
@@ -277,18 +378,27 @@ export class Elf {
     const cs = moving ? Math.cos(ph) : 0;
     const bob = moving
       ? Math.abs(sn) * (scared ? 0.026 : 0.018) * L
-      : Math.sin(t * 4.2 + this.id) * 0.008 * L;
-    const shiver = scared && !moving ? Math.sin(t * 28 + this.id) * 0.006 * L : 0;
+      : hiding
+        ? Math.sin(t * 2.8 + this.id) * 0.004 * L
+        : Math.sin(t * 4.2 + this.id) * 0.008 * L;
+    const shiver = (scared && !moving)
+      ? Math.sin(t * 28 + this.id) * 0.006 * L
+      : hiding
+        ? Math.sin(t * 24 + this.id) * 0.0045 * L
+        : 0;
 
-    // Hip, neck, head in 3D room space (z = height above floor)
+    // Hip, neck, head in 3D room space (z = height above floor; crouch lowers body behind cover!)
+    const floorWorkDip = working && this.workKind === 'floor_craft' ? 0.075 * L : 0;
     const hx = this.x + sx * shiver;
     const hy = this.y + sy * shiver;
-    const hz = fr + 0.30 * L + bob;
-    const lean = (scared && moving ? 0.06 : 0.015) * L;
+    const hz = fr + (0.30 - effCrouch * 0.145) * L - floorWorkDip + bob;
+    const lean = (scared && moving ? 0.06 : effCrouch > 0.1 ? 0.045 * effCrouch : working ? 0.038 : 0.015) * L;
+    const spineH = (0.26 - effCrouch * 0.035) * L;
+    const neckH = (0.20 - effCrouch * 0.02) * L;
 
     T[2][0] = hx; T[2][1] = hy; T[2][2] = hz;
-    T[1][0] = hx + fx * lean; T[1][1] = hy + fy * lean; T[1][2] = hz + 0.26 * L;
-    T[0][0] = T[1][0] + fx * 0.015 * L; T[0][1] = T[1][1] + fy * 0.015 * L; T[0][2] = T[1][2] + 0.20 * L;
+    T[1][0] = hx + fx * lean; T[1][1] = hy + fy * lean; T[1][2] = hz + spineH;
+    T[0][0] = T[1][0] + fx * 0.018 * L; T[0][1] = T[1][1] + fy * 0.018 * L; T[0][2] = T[1][2] + neckH;
 
     // Helper: place an IK limb in its 2D (forward, up) plane anchored at (ax, ay, az)
     const placeLimb = (midIdx, endIdx, ax, ay, az, fwdOff, sideOff, endZ, l1, l2, bendSign) => {
@@ -304,32 +414,89 @@ export class Elf {
       T[endIdx][2] = endZ;
     };
 
-    // Legs (side offset ±0.065 * L so feet never collapse visually!)
-    const lFootFwd = sn * stride;
+    // Legs (wider stance when crouching so knees bend naturally!)
+    const footSpread = (0.065 + effCrouch * 0.025) * L;
+    const lFootFwd = hiding ? -0.02 * L : sn * stride;
     const lFootZ = fr + Math.max(0, cs) * lift;
-    const rFootFwd = -sn * stride;
+    const rFootFwd = hiding ? 0.04 * L : -sn * stride;
     const rFootZ = fr + Math.max(0, -cs) * lift;
 
-    placeLimb(7, 8, hx, hy, hz, lFootFwd, -0.065 * L, lFootZ, 0.16 * L, 0.16 * L, 1);
-    placeLimb(9, 10, hx, hy, hz, rFootFwd, 0.065 * L, rFootZ, 0.16 * L, 0.16 * L, 1);
+    placeLimb(7, 8, hx, hy, hz, lFootFwd, -footSpread, lFootZ, 0.16 * L, 0.16 * L, 1);
+    placeLimb(9, 10, hx, hy, hz, rFootFwd, footSpread, rFootZ, 0.16 * L, 0.16 * L, 1);
 
     // Arms
     const nx = T[1][0];
     const ny = T[1][1];
     const nz = T[1][2];
 
-    if (scared) {
+    if (hiding) {
+      // Crouched & hugging knees/hat nervously, slightly peeking!
+      const peekLift = this.peek * 0.04 * L;
+      placeLimb(3, 4, nx, ny, nz, 0.08 * L, -0.09 * L, nz - 0.06 * L + peekLift, 0.14 * L, 0.13 * L, -1);
+      placeLimb(5, 6, nx, ny, nz, 0.07 * L, 0.09 * L, nz + 0.06 * L + peekLift, 0.14 * L, 0.13 * L, -1);
+    } else if (scared) {
       const w1 = Math.sin(t * 11 + this.id) * 0.035 * L;
       const w2 = Math.sin(t * 12.5 + this.id + 1.2) * 0.035 * L;
       placeLimb(3, 4, nx, ny, nz, w1, -0.15 * L, nz + 0.18 * L, 0.14 * L, 0.13 * L, -1);
       placeLimb(5, 6, nx, ny, nz, w2, 0.15 * L, nz + 0.18 * L, 0.14 * L, 0.13 * L, -1);
     } else if (working) {
-      const swing = Math.sin(t * 9.5 + this.id);
-      placeLimb(3, 4, nx, ny, nz, -0.05 * L, -0.12 * L, nz - 0.15 * L, 0.14 * L, 0.13 * L, -1);
-      placeLimb(5, 6, nx, ny, nz, (0.16 + swing * 0.04) * L, 0.10 * L, nz + (swing * 0.14 - 0.02) * L, 0.14 * L, 0.13 * L, -1);
-    } else if (this.prop === 'gift') {
-      placeLimb(3, 4, nx, ny, nz, 0.14 * L, -0.07 * L, nz - 0.12 * L, 0.14 * L, 0.13 * L, -1);
-      placeLimb(5, 6, nx, ny, nz, 0.16 * L, 0.07 * L, nz - 0.12 * L, 0.14 * L, 0.13 * L, -1);
+      if (this.workKind === 'saw_wood' || this.prop === 'plank') {
+        // Two-handed careful back-and-forth wood sawing at the bench!
+        const push = Math.sin(t * 7.2 + this.id) * 0.065 * L;
+        placeLimb(3, 4, nx, ny, nz, 0.14 * L + push, -0.09 * L, nz - 0.05 * L, 0.14 * L, 0.13 * L, -1);
+        placeLimb(5, 6, nx, ny, nz, 0.14 * L + push, 0.09 * L, nz - 0.05 * L, 0.14 * L, 0.13 * L, -1);
+      } else if (this.prop === 'brush') {
+        // Delicate toy painting strokes!
+        const strokeX = Math.sin(t * 6.5 + this.id) * 0.06 * L;
+        const strokeZ = Math.cos(t * 13 + this.id) * 0.05 * L;
+        placeLimb(3, 4, nx, ny, nz, 0.06 * L, -0.11 * L, nz - 0.12 * L, 0.14 * L, 0.13 * L, -1);
+        placeLimb(5, 6, nx, ny, nz, 0.18 * L, 0.08 * L + strokeX, nz - 0.01 * L + strokeZ, 0.14 * L, 0.13 * L, -1);
+      } else if (this.prop === 'wrench' || this.workKind === 'tune_press') {
+        // Ratcheting wrench turning motion!
+        const ang = t * 7.5 + this.id;
+        placeLimb(3, 4, nx, ny, nz, 0.04 * L, -0.12 * L, nz - 0.14 * L, 0.14 * L, 0.13 * L, -1);
+        placeLimb(5, 6, nx, ny, nz, (0.16 + Math.cos(ang) * 0.04) * L, 0.09 * L, nz + (Math.sin(ang) * 0.08 - 0.03) * L, 0.14 * L, 0.13 * L, -1);
+      } else if (this.workKind === 'warm_fire') {
+        // Holding both hands out toward the cozy hearth & rubbing gently!
+        const rub = Math.sin(t * 8.5 + this.id) * 0.025 * L;
+        placeLimb(3, 4, nx, ny, nz, 0.18 * L, -0.05 * L, nz - 0.04 * L + rub, 0.14 * L, 0.13 * L, -1);
+        placeLimb(5, 6, nx, ny, nz, 0.18 * L, 0.05 * L, nz - 0.04 * L - rub, 0.14 * L, 0.13 * L, -1);
+      } else if (this.workKind === 'decorate_tree') {
+        // Reaching up to hang/adjust shiny tree ornaments!
+        const reach = Math.sin(t * 4.2 + this.id) * 0.04 * L;
+        placeLimb(3, 4, nx, ny, nz, 0.06 * L, -0.11 * L, nz - 0.12 * L, 0.14 * L, 0.13 * L, -1);
+        placeLimb(5, 6, nx, ny, nz, 0.15 * L, 0.08 * L, nz + 0.13 * L + reach, 0.14 * L, 0.13 * L, -1);
+      } else if (this.workKind === 'check_list' || this.prop === 'list') {
+        // Holding Santa's scroll in left hand, tapping items with right!
+        const tap = Math.sin(t * 6.0 + this.id) * 0.03 * L;
+        placeLimb(3, 4, nx, ny, nz, 0.16 * L, -0.07 * L, nz - 0.03 * L, 0.14 * L, 0.13 * L, -1);
+        placeLimb(5, 6, nx, ny, nz, 0.15 * L, 0.04 * L, nz - 0.02 * L + tap, 0.14 * L, 0.13 * L, -1);
+      } else if (this.prop === 'mop' || this.workKind === 'mop_mess' || this.workKind === 'clear_corpse') {
+        // Energetic two-handed mop scrubbing (reaching up high for walls/sign, sweeping low for floor!)
+        const sweep = Math.sin(t * 8.4 + this.id);
+        const reachHigh = Boolean(this.workPoint && this.workPoint.z > 55);
+        const zOff = reachHigh ? 0.11 * L : -0.07 * L;
+        placeLimb(3, 4, nx, ny, nz, (0.14 + sweep * 0.035) * L, (-0.07 + sweep * 0.055) * L, nz + zOff, 0.14 * L, 0.13 * L, -1);
+        placeLimb(5, 6, nx, ny, nz, (0.16 + sweep * 0.035) * L, (0.07 + sweep * 0.055) * L, nz + zOff - 0.03 * L, 0.14 * L, 0.13 * L, -1);
+      } else if (this.prop === 'gift') {
+        // Wrapping / placing a gift into the crate or under the tree!
+        const bobGift = Math.sin(t * 6.0 + this.id) * 0.035 * L;
+        placeLimb(3, 4, nx, ny, nz, 0.16 * L, -0.07 * L, nz - 0.09 * L + bobGift, 0.14 * L, 0.13 * L, -1);
+        placeLimb(5, 6, nx, ny, nz, 0.17 * L, 0.07 * L, nz - 0.09 * L + bobGift, 0.14 * L, 0.13 * L, -1);
+      } else {
+        // Classic snappy toy-maker hammering arc!
+        const raw = Math.sin(t * 9.8 + this.id);
+        const swing = raw >= 0 ? Math.pow(raw, 0.65) : -Math.pow(-raw, 1.35);
+        placeLimb(3, 4, nx, ny, nz, 0.09 * L, -0.10 * L, nz - 0.12 * L, 0.14 * L, 0.13 * L, -1);
+        placeLimb(5, 6, nx, ny, nz, (0.17 + swing * 0.04) * L, 0.09 * L, nz + (swing * 0.16 - 0.02) * L, 0.14 * L, 0.13 * L, -1);
+      }
+    } else if (this.prop === 'gift' || this.prop === 'plank' || this.prop === 'mop') {
+      placeLimb(3, 4, nx, ny, nz, 0.14 * L, -0.07 * L, nz - 0.11 * L, 0.14 * L, 0.13 * L, -1);
+      placeLimb(5, 6, nx, ny, nz, 0.16 * L, 0.07 * L, nz - 0.11 * L, 0.14 * L, 0.13 * L, -1);
+    } else if (this.prop === 'list') {
+      placeLimb(3, 4, nx, ny, nz, 0.14 * L, -0.08 * L, nz - 0.05 * L, 0.14 * L, 0.13 * L, -1);
+      const sw = moving ? sn * 0.09 * L : 0;
+      placeLimb(5, 6, nx, ny, nz, sw, 0.11 * L, nz - 0.20 * L, 0.14 * L, 0.13 * L, -1);
     } else {
       const sw = moving ? sn * 0.11 * L : 0;
       placeLimb(3, 4, nx, ny, nz, -sw, -0.11 * L, nz - 0.22 * L, 0.14 * L, 0.13 * L, -1);
@@ -337,10 +504,23 @@ export class Elf {
     }
   }
 
+  _clearTasks() {
+    this.stationId = null;
+    this.workKind = null;
+    this.workPoint = null;
+    this.cleanupTarget = null;
+    this.carryingGift = false;
+    this.hidingSpotId = null;
+    this.hideTimer = 0;
+    this.crouch = 0;
+    this.peek = 0;
+  }
+
   toRag(vx = 0, vy = 0, vz = 0) {
     this.state = 'rag';
     this.settle = 0;
     this.prop = null;
+    this._clearTasks();
     for (const pt of this.p) {
       if (pt.pin) continue;
       setPointVel3D(pt, vx + rand(-45, 45), vy + rand(-45, 45), vz + rand(-35, 55));
@@ -353,11 +533,12 @@ export class Elf {
     }
     this.settle = 0;
     this.prop = null;
+    this._clearTasks();
     this.held++;
     this.p[pointIndex].pin = true;
 
     if (this.alive) {
-      this.fear = Math.max(this.fear, 3.8);
+      this.fear = Math.max(this.fear, 5.2);
       audio.playGrab();
       if (Math.random() < 0.78) {
         const scr = isoToScreen(iso, this.p[0].x, this.p[0].y, this.p[0].z);
@@ -372,16 +553,23 @@ export class Elf {
   scare(srcX, srcY, iso, fx, audio) {
     if (!this.alive) return;
     const wasCalm = this.state === 'walk' || this.state === 'work';
-    this.fear = Math.max(this.fear, rand(2.6, 4.8));
+    this.fear = Math.max(this.fear, rand(4.5, 7.5));
     this.pause = 0;
     this.prop = null;
+    this.stationId = null;
+    this.workKind = null;
+    this.workPoint = null;
+    this.cleanupTarget = null;
+    this.carryingGift = false;
     if (wasCalm) {
       this.state = 'panic';
+      this.aiMode = 'to_hide';
+      this.hidingSpotId = null;
       this.heading = Math.atan2(this.y - srcY, this.x - srcX) + rand(-0.25, 0.25);
       if (this.speechCooldown <= 0) {
-        this.speechCooldown = rand(2.0, 4.2);
+        this.speechCooldown = rand(2.2, 4.4);
         const scr = isoToScreen(iso, this.p[0].x, this.p[0].y, this.p[0].z);
-        fx.addSpeechPopup(scr.sx, scr.sy - 42, pick(PANIC_LINES), true, this.p[0]);
+        fx.addSpeechPopup(scr.sx, scr.sy - 42, pick(Math.random() < 0.45 ? HIDE_LINES : PANIC_LINES), true, this.p[0]);
         if (Math.random() < 0.35) audio.playScream(0.92);
       }
     }
@@ -391,10 +579,11 @@ export class Elf {
     if (this.onFire) return;
     this.onFire = true;
     this.prop = null;
+    this._clearTasks();
     audio.playFireWhoosh();
     if (this.alive) {
-      this.fear = Math.max(this.fear, 5.5);
-      if (this.state === 'walk' || this.state === 'work') {
+      this.fear = Math.max(this.fear, 6.0);
+      if (this.state === 'walk' || this.state === 'work' || this.state === 'hide') {
         this.state = 'panic';
       }
       const scr = isoToScreen(iso, this.p[0].x, this.p[0].y, this.p[0].z);
@@ -780,6 +969,7 @@ export class Elf {
       sawblade,
       spikes,
       press,
+      toyCrate,
       pressRamZ,
       pressState,
       windows,
@@ -1164,6 +1354,61 @@ export class Elf {
         }
       }
 
+      // Solid 3D Santa's Toy Crate collision (land on gifts OR bounce off wooden crate sides!)
+      if (toyCrate) {
+        const cx0 = toyCrate.x0 - pt.r;
+        const cx1 = toyCrate.x1 + pt.r;
+        const cy0 = toyCrate.y0 - pt.r;
+        const cy1 = toyCrate.y1 + pt.r;
+        const cz1 = toyCrate.topZ + pt.r;
+        if (pt.x > cx0 && pt.x < cx1 && pt.y > cy0 && pt.y < cy1 && pt.z < cz1) {
+          const penTop = cz1 - pt.z;
+          const penLeft = pt.x - cx0;
+          const penRight = cx1 - pt.x;
+          const penBack = pt.y - cy0;
+          const penFront = cy1 - pt.y;
+          const minPen = Math.min(penTop, penLeft, penRight, penBack, penFront);
+          if (minPen === penTop && pt.pz >= toyCrate.topZ - 14) {
+            const vn = pt.pz - pt.z;
+            pt.z = cz1;
+            if (vn > 0) {
+              pt.pz = pt.z - vn * 0.28;
+              this._impact(i, vn / dt, 0, 0, 1, 'floor', iso, fx, audio, onDeath);
+            }
+            pt.px = pt.x - (pt.x - pt.px) * 0.84;
+            pt.py = pt.y - (pt.y - pt.py) * 0.84;
+          } else if (minPen === penLeft) {
+            const vn = pt.x - pt.px;
+            pt.x = cx0;
+            if (vn > 0) {
+              pt.px = pt.x + vn * 0.35;
+              this._impact(i, vn / dt, -1, 0, 0, 'floor', iso, fx, audio, onDeath);
+            }
+          } else if (minPen === penRight) {
+            const vn = pt.px - pt.x;
+            pt.x = cx1;
+            if (vn > 0) {
+              pt.px = pt.x - vn * 0.35;
+              this._impact(i, vn / dt, 1, 0, 0, 'floor', iso, fx, audio, onDeath);
+            }
+          } else if (minPen === penBack) {
+            const vn = pt.y - pt.py;
+            pt.y = cy0;
+            if (vn > 0) {
+              pt.py = pt.y + vn * 0.35;
+              this._impact(i, vn / dt, 0, -1, 0, 'floor', iso, fx, audio, onDeath);
+            }
+          } else {
+            const vn = pt.py - pt.y;
+            pt.y = cy1;
+            if (vn > 0) {
+              pt.py = pt.y - vn * 0.35;
+              this._impact(i, vn / dt, 0, 1, 0, 'floor', iso, fx, audio, onDeath);
+            }
+          }
+        }
+      }
+
       // Swinging Countdown Sign collision when airborne!
       if (sign) {
         const hit = sign.collideIsoPoint(pt, iso, dt, 0.40);
@@ -1340,7 +1585,7 @@ export class Elf {
       }
     }
 
-    if (this.state === 'walk' || this.state === 'work' || this.state === 'panic') {
+    if (this.state === 'walk' || this.state === 'work' || this.state === 'panic' || this.state === 'hide') {
       this._updateWalkAI(dt, t, env, scares, grabs, fx, audio);
     } else if (this.state === 'up') {
       this.upT += dt;
@@ -1354,7 +1599,14 @@ export class Elf {
         pt.z = pt.pz = this.from[i][2] + (this.tp[i][2] - this.from[i][2]) * k + Math.sin(f * Math.PI) * 0.06 * this.L;
       }
       if (f >= 1) {
-        this.state = (this.fear > 0 || this.onFire) ? 'panic' : 'walk';
+        if (this.fear > 0 || this.onFire || (env.workshopThreat > 1.5)) {
+          this.state = 'panic';
+          this.aiMode = 'to_hide';
+          this.fear = Math.max(this.fear, 3.8);
+        } else {
+          this.state = 'walk';
+          this.aiMode = 'idle';
+        }
       }
     } else {
       // 'rag': check floor settle -> smooth stand-up (only when over the room floor!)
@@ -1370,10 +1622,11 @@ export class Elf {
           this.state = 'up';
           this.upT = 0;
           this.from = this.p.slice(0, 11).map((pt) => [pt.x, pt.y, pt.z]);
-          this.x = clamp(hip.x, walkBounds.minX, walkBounds.maxX);
-          this.y = clamp(hip.y, walkBounds.minY, walkBounds.maxY);
+          const safe = resolveFloorPoint(hip.x, hip.y, walkBounds, env.obstacles, 12);
+          this.x = safe.x;
+          this.y = safe.y;
           this.heading = rand(0, Math.PI * 2);
-          this.pause = this.fear > 0 || this.onFire ? 0 : rand(0.4, 1.0);
+          this.pause = this.fear > 0 || this.onFire ? 0 : rand(0.25, 0.7);
           this.moving = this.pause <= 0;
         }
       }
@@ -1429,130 +1682,874 @@ export class Elf {
     this.hatSway = clamp(this.hatSway + this.hatSwayVel * dt, -1.55, 1.55);
   }
 
-  _updateWalkAI(dt, t, env, scares, grabs, fx, audio) {
-    const { iso, walkBounds, spikeBox, fireplace } = env;
+  // Pick an unclaimed workshop cleanup or repair job (broken windows -> fallen elves -> blood/scorch messes!)
+  _pickCleanupTask(env) {
+    const { iso, walkBounds, obstacles, windows = [], messes = [], elves = [] } = env;
 
-    // Accumulate smooth flee direction away from nearby scares & grabs (never jittering heading every frame!)
-    let fleeX = 0;
-    let fleeY = 0;
+    const claimedWindows = new Set();
+    const claimedMesses = new Set();
+    const claimedCorpses = new Set();
+    for (const other of elves) {
+      if (other === this || !other.alive || !other.cleanupTarget) continue;
+      const ct = other.cleanupTarget;
+      if (ct.kind === 'window') claimedWindows.add(ct.windowId);
+      else if (ct.kind === 'mess') claimedMesses.add(ct.messId);
+      else if (ct.kind === 'corpse') claimedCorpses.add(ct.corpseElf);
+    }
+
+    // 1. Repair broken windows first!
+    const brokenWin = windows.find((w) => w.broken && !claimedWindows.has(w.id));
+    if (brokenWin) {
+      const stand = brokenWin.id === 'left'
+        ? { x: 30, y: 414, face: Math.PI, wp: { x: 6, y: 414, z: 120 } }
+        : { x: 186, y: 52, face: -0.48, wp: { x: 248, y: 6, z: 124 } };
+      this.stationId = null;
+      this.hidingSpotId = null;
+      this.carryingGift = false;
+      this.cleanupTarget = { kind: 'window', windowId: brokenWin.id };
+      this.workKind = 'fix_window';
+      this.workPoint = stand.wp;
+      this.prop = 'hammer';
+      this.goalX = stand.x;
+      this.goalY = stand.y;
+      this.goalFace = stand.face;
+      this.aiMode = 'to_cleanup';
+      this.state = 'walk';
+      this.pause = 0;
+      this.stuckTimer = 0;
+      return true;
+    }
+
+    // 2. Sweep away settled fallen elves!
+    let bestCorpse = null;
+    let bestCorpseD = Infinity;
+    for (const deadElf of elves) {
+      if (
+        deadElf === this ||
+        !deadElf.dead ||
+        deadElf.held > 0 ||
+        deadElf.inChimney ||
+        deadElf.alpha <= 0.05 ||
+        deadElf.deadT < 1.8 ||
+        !deadElf.isOverFloor(iso) ||
+        claimedCorpses.has(deadElf)
+      ) {
+        continue;
+      }
+      const d = Math.hypot(deadElf.p[2].x - this.x, deadElf.p[2].y - this.y);
+      if (d < bestCorpseD) {
+        bestCorpseD = d;
+        bestCorpse = deadElf;
+      }
+    }
+    if (bestCorpse) {
+      const cx = bestCorpse.p[2].x;
+      const cy = bestCorpse.p[2].y;
+      const cz = Math.max(10, bestCorpse.p[2].z);
+      const stand = resolveFloorPoint(cx + 24, cy + 20, walkBounds, obstacles, 12);
+      this.stationId = null;
+      this.hidingSpotId = null;
+      this.carryingGift = false;
+      this.cleanupTarget = { kind: 'corpse', corpseElf: bestCorpse };
+      this.workKind = 'clear_corpse';
+      this.workPoint = { x: cx, y: cy, z: cz };
+      this.prop = 'mop';
+      this.goalX = stand.x;
+      this.goalY = stand.y;
+      this.goalFace = Math.atan2(cy - stand.y, cx - stand.x);
+      this.aiMode = 'to_cleanup';
+      this.state = 'walk';
+      this.pause = 0;
+      this.stuckTimer = 0;
+      return true;
+    }
+
+    // 3. Mop up blood splatters, smears, puddles & scorch marks!
+    let bestMess = null;
+    let bestMessD = Infinity;
+    for (const m of messes) {
+      if (claimedMesses.has(m.id)) continue;
+      let tx, ty;
+      if (m.target === 'floor') { tx = m.x; ty = m.y; }
+      else if (m.target === 'wallLeft') { tx = 32; ty = clamp(m.x, 34, 486); }
+      else if (m.target === 'wallRight') { tx = clamp(m.x, 34, 486); ty = 32; }
+      else if (m.target === 'door') { tx = 148; ty = 42; }
+      else { tx = 260; ty = 240; }
+      const d = Math.hypot(tx - this.x, ty - this.y);
+      if (d < bestMessD) {
+        bestMessD = d;
+        bestMess = m;
+      }
+    }
+    if (bestMess) {
+      let stand, face, wp;
+      if (bestMess.target === 'floor') {
+        stand = resolveFloorPoint(bestMess.x, bestMess.y, walkBounds, obstacles, 12);
+        const dx = bestMess.x - stand.x;
+        const dy = bestMess.y - stand.y;
+        face = Math.hypot(dx, dy) > 4 ? Math.atan2(dy, dx) : rand(0, Math.PI * 2);
+        wp = { x: bestMess.x, y: bestMess.y, z: 8 };
+      } else if (bestMess.target === 'wallLeft') {
+        const wy = clamp(bestMess.x, 34, 486);
+        stand = resolveFloorPoint(28, wy, walkBounds, obstacles, 12);
+        face = Math.PI;
+        wp = { x: 4, y: wy, z: clamp(212 - bestMess.y, 18, 155) };
+      } else if (bestMess.target === 'wallRight') {
+        const wx = clamp(bestMess.x, 34, 486);
+        stand = resolveFloorPoint(wx, 28, walkBounds, obstacles, 12);
+        face = -Math.PI * 0.5;
+        wp = { x: wx, y: 4, z: clamp(212 - bestMess.y, 18, 155) };
+      } else if (bestMess.target === 'door') {
+        stand = resolveFloorPoint(148, 42, walkBounds, obstacles, 12);
+        face = -Math.PI * 0.5;
+        wp = { x: 148, y: 4, z: 48 };
+      } else {
+        stand = resolveFloorPoint(260, 240, walkBounds, obstacles, 12);
+        face = -Math.PI * 0.75;
+        wp = { x: 260, y: 240, z: 120 };
+      }
+      this.stationId = null;
+      this.hidingSpotId = null;
+      this.carryingGift = false;
+      this.cleanupTarget = { kind: 'mess', messId: bestMess.id, surface: bestMess.target };
+      this.workKind = 'mop_mess';
+      this.workPoint = wp;
+      this.prop = 'mop';
+      this.goalX = stand.x;
+      this.goalY = stand.y;
+      this.goalFace = face;
+      this.aiMode = 'to_cleanup';
+      this.state = 'walk';
+      this.pause = 0;
+      this.stuckTimer = 0;
+      return true;
+    }
+
+    return false;
+  }
+
+  // Decide between cleaning up workshop damage/messes vs returning to cheerful toy-making!
+  _pickNextCalmTask(env, preferredStationId = null, preferDelivery = false) {
+    const { windows = [], messes = [], elves = [], iso } = env;
+    const hasBroken = windows.some((w) => w.broken);
+    const hasMess = messes.length > 0;
+    const hasCorpse = elves.some(
+      (e) => e.dead && e.held === 0 && !e.inChimney && e.alpha > 0.05 && e.deadT > 1.8 && e.isOverFloor(iso)
+    );
+
+    if (hasBroken || hasMess || hasCorpse) {
+      const cleaners = elves.filter((e) => e !== this && e.alive && e.cleanupTarget).length;
+      // Ensure at least a couple of elves jump straight on cleanup/repairs while others keep crafting toys!
+      const cleanupChance = cleaners < 2 ? 0.92 : 0.72;
+      if (!preferDelivery && Math.random() < cleanupChance) {
+        if (this._pickCleanupTask(env)) return true;
+      }
+    }
+    this.cleanupTarget = null;
+    return this._pickWorkshopStation(env, preferredStationId, preferDelivery);
+  }
+
+  // Pick a workshop crafting or gift-delivery station (preferring open stations & natural workflow chains)
+  _pickWorkshopStation(env, preferredId = null, preferDelivery = false) {
+    const stations = env.stations || [];
+    if (stations.length === 0) return false;
+    const elves = env.elves || [];
+
+    const occupied = new Set();
+    for (const other of elves) {
+      if (other !== this && other.alive && other.stationId && other.state !== 'rag') {
+        occupied.add(other.stationId);
+      }
+    }
+
+    let chosen = null;
+    if (preferredId) {
+      const pref = stations.find((st) => st.id === preferredId && !occupied.has(st.id));
+      if (pref) chosen = pref;
+    }
+
+    if (!chosen) {
+      const candidates = stations.filter((st) => !occupied.has(st.id) && st.id !== this.stationId);
+      const pool = candidates.length > 0 ? candidates : stations.filter((st) => !occupied.has(st.id));
+      const finalPool = pool.length > 0 ? pool : stations;
+
+      let totalW = 0;
+      const weights = finalPool.map((st) => {
+        let w = st.weight || 1;
+        if (preferDelivery) {
+          w = st.isDelivery ? w * 5.0 : w * 0.15;
+        }
+        totalW += w;
+        return w;
+      });
+      let r = Math.random() * totalW;
+      for (let i = 0; i < finalPool.length; i++) {
+        r -= weights[i];
+        if (r <= 0) {
+          chosen = finalPool[i];
+          break;
+        }
+      }
+      if (!chosen) chosen = finalPool[finalPool.length - 1];
+    }
+
+    this.stationId = chosen.id;
+    this.workKind = chosen.kind;
+    this.workPoint = chosen.workPoint;
+    this.goalX = chosen.x + rand(-4, 4);
+    this.goalY = chosen.y + rand(-4, 4);
+    this.goalFace = chosen.face;
+    this.hidingSpotId = null;
+
+    if (preferDelivery && chosen.isDelivery) {
+      this.carryingGift = true;
+      this.prop = 'gift';
+      this.giftColor = pick(['#e03c31', '#3b8ec4', '#f4c542', '#94489e', '#3c9a4c']);
+      this.aiMode = 'deliver';
+    } else {
+      this.carryingGift = false;
+      this.prop = chosen.tools && chosen.tools.length > 0 ? pick(chosen.tools) : null;
+      if (this.prop === 'gift') {
+        this.giftColor = pick(['#e03c31', '#3b8ec4', '#f4c542', '#94489e', '#3c9a4c']);
+      } else if (this.prop === 'brush') {
+        this.paintColor = pick(['#e03c31', '#3b8ec4', '#f4c542', '#4cd964', '#94489e']);
+      }
+      this.aiMode = 'to_station';
+    }
+    this.state = 'walk';
+    this.pause = 0;
+    this.stuckTimer = 0;
+    return true;
+  }
+
+  // Pick the safest, unoccupied 3D cover spot away from current threats & cursor
+  _pickHidingSpot(env, threats, t) {
+    const spots = env.hidingSpots || [];
+    if (spots.length === 0) return false;
+    const elves = env.elves || [];
+
+    // Expire old compromised spot entries
+    for (const [sid, exp] of this.compromisedSpots.entries()) {
+      if (t > exp) this.compromisedSpots.delete(sid);
+    }
+
+    const occCounts = new Map();
+    for (const other of elves) {
+      if (other !== this && other.alive && other.hidingSpotId && (other.state === 'hide' || other.state === 'panic')) {
+        occCounts.set(other.hidingSpotId, (occCounts.get(other.hidingSpotId) || 0) + 1);
+      }
+    }
+
+    let best = null;
+    let bestScore = -Infinity;
+
+    for (const spot of spots) {
+      let minThreatD = 500;
+      let sumThreatD = 0;
+      let coverBonus = 0;
+      let pathRisk = 0;
+
+      for (const th of threats) {
+        const d = Math.hypot(spot.x - th.x, spot.y - th.y);
+        if (d < minThreatD) minThreatD = d;
+        sumThreatD += d;
+
+        // Reward spots where the cover furniture sits between the elf and the threat!
+        const toCoverX = spot.coverX - spot.x;
+        const toCoverY = spot.coverY - spot.y;
+        const toThreatX = th.x - spot.x;
+        const toThreatY = th.y - spot.y;
+        const cl = Math.hypot(toCoverX, toCoverY) || 1;
+        const tl = Math.hypot(toThreatX, toThreatY) || 1;
+        const align = (toCoverX * toThreatX + toCoverY * toThreatY) / (cl * tl);
+        if (align > 0.15) coverBonus += 95 * align;
+
+        // Penalize spots whose straight-line approach passes close to an active threat
+        const segX = spot.x - this.x;
+        const segY = spot.y - this.y;
+        const segL2 = segX * segX + segY * segY || 1;
+        const proj = clamp(((th.x - this.x) * segX + (th.y - this.y) * segY) / segL2, 0, 1);
+        const nearX = this.x + segX * proj;
+        const nearY = this.y + segY * proj;
+        const pathD = Math.hypot(th.x - nearX, th.y - nearY);
+        if (pathD < 85) pathRisk += (85 - pathD) * 1.6;
+      }
+
+      const avgThreatD = threats.length > 0 ? sumThreatD / threats.length : 260;
+      const distSelf = Math.hypot(spot.x - this.x, spot.y - this.y);
+      const occ = occCounts.get(spot.id) || 0;
+      const compromised = this.compromisedSpots.has(spot.id) ? 1 : 0;
+
+      const score =
+        minThreatD * 1.25 +
+        avgThreatD * 0.4 +
+        coverBonus -
+        distSelf * 0.22 -
+        occ * 480 -
+        compromised * 360 -
+        pathRisk +
+        rand(-18, 18);
+
+      if (score > bestScore) {
+        bestScore = score;
+        best = spot;
+      }
+    }
+
+    if (!best) return false;
+    this.hidingSpotId = best.id;
+    this.stationId = null;
+    this.workKind = null;
+    this.workPoint = null;
+    this.cleanupTarget = null;
+    this.carryingGift = false;
+    this.goalX = best.x;
+    this.goalY = best.y;
+    this.goalFace = best.peekFace;
+    this.aiMode = 'to_hide';
+    this.stuckTimer = 0;
+    return true;
+  }
+
+  // Smooth steering toward a goal with tangential obstacle avoidance, coworker spacing & threat dodging
+  _steerStep(dt, sp, env, threats, dodgeThreats) {
+    const { walkBounds, obstacles, elves } = env;
+    let desX = this.goalX - this.x;
+    let desY = this.goalY - this.y;
+    const goalDist = Math.hypot(desX, desY);
+    if (goalDist > 1e-3) {
+      desX /= goalDist;
+      desY /= goalDist;
+    } else {
+      desX = Math.cos(this.heading);
+      desY = Math.sin(this.heading);
+    }
+
+    let steerX = desX * 1.45;
+    let steerY = desY * 1.45;
+
+    // Tangential obstacle avoidance with sticky turn-side hysteresis so elves glide smoothly around
+    // furniture corners (especially the candy-cane planter!) and NEVER oscillate or spasm!
+    const pad = 12;
+    const lookPad = pad + 18;
+    const avoidScale = clamp((goalDist - 12) / 52, 0.10, 1.0);
+    if (obstacles) {
+      for (const obs of obstacles) {
+        let nearX, nearY;
+        if (obs.kind === 'circle') {
+          const dx = this.x - obs.x;
+          const dy = this.y - obs.y;
+          const d = Math.hypot(dx, dy) || 1;
+          const margin = obs.r + lookPad;
+          if (d < margin) {
+            const nx = dx / d;
+            const ny = dy / d;
+            const w = ((margin - d) / lookPad) * avoidScale;
+            steerX += nx * w * 1.9;
+            steerY += ny * w * 1.9;
+            const tx1 = -ny, ty1 = nx;
+            const dot = tx1 * desX + ty1 * desY;
+            if (Math.abs(dot) > 0.35) this.avoidTurnDir = dot > 0 ? 1 : -1;
+            steerX += tx1 * this.avoidTurnDir * w * 1.35;
+            steerY += ty1 * this.avoidTurnDir * w * 1.35;
+          }
+          continue;
+        }
+
+        nearX = clamp(this.x, obs.x0, obs.x1);
+        nearY = clamp(this.y, obs.y0, obs.y1);
+        const dx = this.x - nearX;
+        const dy = this.y - nearY;
+        const d = Math.hypot(dx, dy);
+        if (d < lookPad && d > 1e-4) {
+          const nx = dx / d;
+          const ny = dy / d;
+          const w = ((lookPad - d) / lookPad) * avoidScale;
+          steerX += nx * w * 1.95;
+          steerY += ny * w * 1.95;
+          const tx1 = -ny, ty1 = nx;
+          const dot = tx1 * desX + ty1 * desY;
+          if (Math.abs(dot) > 0.35) this.avoidTurnDir = dot > 0 ? 1 : -1;
+          steerX += tx1 * this.avoidTurnDir * w * 1.45;
+          steerY += ty1 * this.avoidTurnDir * w * 1.45;
+        }
+      }
+    }
+
+    // Gentle personal-space separation from other standing/walking elves
+    if (elves) {
+      for (const other of elves) {
+        if (other === this || !other.alive || other.state === 'rag' || other.inChimney) continue;
+        const dx = this.x - other.x;
+        const dy = this.y - other.y;
+        const d = Math.hypot(dx, dy);
+        if (d > 1e-3 && d < 28) {
+          const w = ((28 - d) / 28) * avoidScale;
+          steerX += (dx / d) * w * 0.85;
+          steerY += (dy / d) * w * 0.85;
+        }
+      }
+    }
+
+    // When fleeing to cover, curve smoothly away from active grabs & looming cursor!
+    if (dodgeThreats && threats.length > 0) {
+      for (const th of threats) {
+        const dx = this.x - th.x;
+        const dy = this.y - th.y;
+        const d = Math.hypot(dx, dy);
+        const avoidR = th.avoidR || 150;
+        if (d > 1e-3 && d < avoidR) {
+          const w = (avoidR - d) / avoidR;
+          steerX += (dx / d) * w * (th.kind === 'grab' ? 2.4 : 1.75);
+          steerY += (dy / d) * w * (th.kind === 'grab' ? 2.4 : 1.75);
+        }
+      }
+    }
+
+    // Soft room-wall repulsion (faded near goal so elves can walk right up to walls/windows!)
+    const wallM = 20;
+    const wallScale = clamp((goalDist - 16) / 54, 0, 1);
+    if (this.x < walkBounds.minX + wallM) steerX += ((walkBounds.minX + wallM - this.x) / wallM) * 0.9 * wallScale;
+    if (this.x > walkBounds.maxX - wallM) steerX -= ((this.x - (walkBounds.maxX - wallM)) / wallM) * 0.9 * wallScale;
+    if (this.y < walkBounds.minY + wallM) steerY += ((walkBounds.minY + wallM - this.y) / wallM) * 0.9 * wallScale;
+    if (this.y > walkBounds.maxY - wallM) steerY -= ((this.y - (walkBounds.maxY - wallM)) / wallM) * 0.9 * wallScale;
+
+    // Exponentially smooth steering vector + cap angular velocity so heading NEVER snaps or spasms!
+    const steerLen = Math.hypot(steerX, steerY);
+    if (steerLen > 0.05) {
+      const blend = Math.min(1, dt * 10);
+      this.smoothSteerX += (steerX / steerLen - this.smoothSteerX) * blend;
+      this.smoothSteerY += (steerY / steerLen - this.smoothSteerY) * blend;
+      if (Math.hypot(this.smoothSteerX, this.smoothSteerY) > 0.08) {
+        const targetHeading = Math.atan2(this.smoothSteerY, this.smoothSteerX);
+        const diff = angleDiff(targetHeading, this.heading);
+        const maxTurn = dt * (dodgeThreats ? 8.2 : 6.2);
+        this.heading += clamp(diff, -maxTurn, maxTurn);
+      }
+    }
+
+    const step = Math.min(goalDist, sp * dt);
+    const rawX = this.x + Math.cos(this.heading) * step;
+    const rawY = this.y + Math.sin(this.heading) * step;
+    const resolved = resolveFloorPoint(rawX, rawY, walkBounds, obstacles, pad);
+    const moved = Math.hypot(resolved.x - this.x, resolved.y - this.y);
+    this.x = resolved.x;
+    this.y = resolved.y;
+    this.phase += moved / (0.092 * this.L);
+    return goalDist;
+  }
+
+  // Emit themed workshop craft particles & cozy soft sound effects while working at a station!
+  _emitWorkEffect(fx, audio) {
+    const wp = this.workPoint || {
+      x: this.x + Math.cos(this.heading) * 20,
+      y: this.y + Math.sin(this.heading) * 20,
+      z: 36,
+    };
+
+    if (this.workKind === 'saw_wood' || this.prop === 'plank') {
+      fx.emitSawdust3D(wp.x, wp.y, wp.z, 5);
+    } else if (this.prop === 'brush') {
+      fx.emitCraftSparkle3D(wp.x, wp.y, wp.z, this.paintColor, 3);
+    } else if (this.workKind === 'tune_press' || this.prop === 'wrench') {
+      fx.emitCraftSparkle3D(wp.x, wp.y, wp.z, '#ffe066', 3);
+      audio.playCraftClink();
+    } else if (this.workKind === 'decorate_tree') {
+      fx.emitCraftSparkle3D(wp.x, wp.y, wp.z, pick(['#ffe066', '#5ef2ff', '#ff6b6b']), 3);
+    } else if (this.workKind === 'pack_crate') {
+      fx.emitCraftSparkle3D(wp.x, wp.y, wp.z, '#ffe066', 3);
+      if (this.prop === 'hammer') audio.playHammerTap();
+    } else if (this.workKind === 'hammer_train' || this.workKind === 'hammer_bench' || (this.workKind === 'floor_craft' && this.prop === 'hammer')) {
+      fx.emitSawdust3D(wp.x, wp.y, wp.z, 3);
+      fx.emitCraftSparkle3D(wp.x, wp.y, wp.z, '#ffe066', 2);
+      audio.playHammerTap();
+    }
+  }
+
+  _updateWalkAI(dt, t, env, scares, grabs, fx, audio) {
+    const { iso, walkBounds, pointer, workshopThreat = 0 } = env;
+
+    // 1. Gather active threats in 2D floor space (grabs, recent violent scares, and menacing pointer)
+    const threats = [];
     for (const sc of scares) {
-      const dx = this.x - sc.x;
-      const dy = this.y - sc.y;
-      const d = Math.hypot(dx, dy);
-      if (d < 280) {
-        this.scare(sc.x, sc.y, iso, fx, audio);
-        const w = (280 - d) / 280;
-        fleeX += (dx / (d || 1)) * w;
-        fleeY += (dy / (d || 1)) * w;
+      threats.push({ x: sc.x, y: sc.y, r: 280, avoidR: 165, kind: 'scare' });
+    }
+    for (const gr of grabs.values()) {
+      threats.push({ x: gr.x, y: gr.y, r: 260, avoidR: 190, kind: 'grab' });
+    }
+
+    const pointerMenacing = Boolean(
+      pointer &&
+      pointer.active &&
+      pointer.inRoom &&
+      (workshopThreat > 0.25 || grabs.size > 0 || pointer.speed > 760)
+    );
+    if (pointerMenacing) {
+      threats.push({ x: pointer.floorX, y: pointer.floorY, r: 145, avoidR: 155, kind: 'cursor' });
+    }
+
+    // Immediate reaction to nearby scares & grabbed coworkers
+    for (const sc of scares) {
+      if (Math.hypot(this.x - sc.x, this.y - sc.y) < 280) {
+        if (this.state !== 'hide') {
+          this.scare(sc.x, sc.y, iso, fx, audio);
+        } else {
+          // Already hiding: stay scared & keep head down!
+          this.fear = Math.max(this.fear, 3.8);
+          this.hideTimer = Math.max(this.hideTimer, 2.2);
+        }
       }
     }
     for (const gr of grabs.values()) {
-      const dx = this.x - gr.x;
-      const dy = this.y - gr.y;
-      const d = Math.hypot(dx, dy);
-      if (d < 230) {
-        this.scare(gr.x, gr.y, iso, fx, audio);
-        const w = (230 - d) / 230;
-        fleeX += (dx / (d || 1)) * w;
-        fleeY += (dy / (d || 1)) * w;
+      const d = Math.hypot(this.x - gr.x, this.y - gr.y);
+      if (d < 250) {
+        if (this.state !== 'hide') {
+          this.scare(gr.x, gr.y, iso, fx, audio);
+        } else if (d < 118) {
+          // Player swung a grabbed elf right into their hiding spot — flush them out!
+          this._flushFromHide(t, iso, fx, audio);
+        } else {
+          this.fear = Math.max(this.fear, 4.2);
+          this.hideTimer = Math.max(this.hideTimer, 2.4);
+        }
       }
     }
 
-    let sp = this.speed * (this.hp < 40 ? 0.58 : 1.0);
-    if (this.fear > 0 || this.onFire) {
-      if (!this.onFire) this.fear = Math.max(0, this.fear - dt);
-      this.state = 'panic';
-      sp = this.speed * 1.95;
-      this.pause = 0;
-
-      // Add smooth wall & hazard avoidance so cornered elves glide along the room edges instead of twitching!
-      const margin = 52;
-      if (this.x < walkBounds.minX + margin) fleeX += ((walkBounds.minX + margin - this.x) / margin) * 1.6;
-      if (this.x > walkBounds.maxX - margin) fleeX -= ((this.x - (walkBounds.maxX - margin)) / margin) * 1.6;
-      if (this.y < walkBounds.minY + margin) fleeY += ((walkBounds.minY + margin - this.y) / margin) * 1.6;
-      if (this.y > walkBounds.maxY - margin) fleeY -= ((this.y - (walkBounds.maxY - margin)) / margin) * 1.6;
-
-      if (Math.hypot(fleeX, fleeY) > 0.08) {
-        const targetHeading = Math.atan2(fleeY, fleeX);
-        const diff = Math.atan2(Math.sin(targetHeading - this.heading), Math.cos(targetHeading - this.heading));
-        this.heading += diff * Math.min(1, dt * 6.5);
+    // Looming cursor awareness (with short natural reaction window so clicking always feels fair!)
+    if (pointerMenacing) {
+      const pd = Math.hypot(this.x - pointer.floorX, this.y - pointer.floorY);
+      const triggerR = this.state === 'hide' ? 98 : (workshopThreat > 0.25 ? 142 : 108);
+      if (pd < triggerR) {
+        this.cursorNotice += dt;
+        const noticeThresh = this.state === 'hide' ? 0.22 : 0.16;
+        if (this.cursorNotice >= noticeThresh) {
+          this.cursorNotice = 0;
+          if (this.state === 'hide') {
+            this._flushFromHide(t, iso, fx, audio);
+          } else if (this.state !== 'panic') {
+            this.scare(pointer.floorX, pointer.floorY, iso, fx, audio);
+          } else {
+            this.fear = Math.max(this.fear, 3.8);
+          }
+        }
+      } else {
+        this.cursorNotice = Math.max(0, this.cursorNotice - dt * 2.5);
       }
     } else {
-      if (this.state === 'panic') {
-        this.state = 'walk';
-        this.stateTimer = rand(1.8, 4.0);
-      }
-      this.stateTimer -= dt;
-      if (this.stateTimer <= 0) {
-        if (this.state === 'walk' && Math.random() < 0.36) {
-          this.state = 'work';
-          this.stateTimer = rand(1.6, 3.2);
-          if (!this.prop && Math.random() < 0.65) this.prop = 'hammer';
-        } else {
-          this.state = 'walk';
-          this.stateTimer = rand(2.2, 4.8);
-          this.heading += rand(-1.6, 1.6);
+      this.cursorNotice = Math.max(0, this.cursorNotice - dt * 3.0);
+    }
+
+    // If the workshop is actively under attack (high workshopThreat) and a calm elf notices, they duck for cover!
+    if ((this.state === 'walk' || this.state === 'work') && workshopThreat > 3.5 && this.fear <= 0) {
+      if (Math.random() < dt * 0.85) {
+        this.fear = rand(4.2, 6.8);
+        this.state = 'panic';
+        this.aiMode = 'to_hide';
+        this.prop = null;
+        this.stationId = null;
+        this.workKind = null;
+        this.workPoint = null;
+        this.carryingGift = false;
+        this.hidingSpotId = null;
+        if (this.speechCooldown <= 0) {
+          this.speechCooldown = rand(2.5, 5.0);
+          const scr = isoToScreen(iso, this.p[0].x, this.p[0].y, this.p[0].z);
+          fx.addSpeechPopup(scr.sx, scr.sy - 42, pick(HIDE_LINES), true, this.p[0]);
         }
       }
-      if (this.state === 'walk') {
-        if (this.pause > 0) {
-          this.pause -= dt;
-          if (this.pause <= 0) this.heading += rand(-1.4, 1.4);
-        } else if (Math.random() < dt * 0.16) {
-          this.pause = rand(0.5, 1.8);
-        }
+    }
+
+    // Smoothly blend visual crouch & peek animation channels
+    const targetCrouch = this.state === 'hide' ? 1 : 0;
+    this.crouch += (targetCrouch - this.crouch) * Math.min(1, dt * 11);
+    if (this.state === 'hide') {
+      const peekWave = Math.sin(t * 2.1 + this.peekPhase);
+      const targetPeek = peekWave > 0.55 ? (peekWave - 0.55) / 0.45 : 0;
+      this.peek += (targetPeek - this.peek) * Math.min(1, dt * 8);
+    } else {
+      this.peek += (0 - this.peek) * Math.min(1, dt * 12);
+    }
+
+    let sp = this.speed * (this.hp < 40 ? 0.62 : 1.0);
+
+    // 2. State Machine Execution
+    if (this.onFire) {
+      // On fire: frantic sprinting (never stops to hide while burning!)
+      this.state = 'panic';
+      this.hidingSpotId = null;
+      this.crouch = 0;
+      sp = this.speed * 2.05;
+      this.moving = true;
+      if (Math.hypot(this.goalX - this.x, this.goalY - this.y) < 34 || Math.random() < dt * 1.4) {
+        this.goalX = rand(walkBounds.minX + 36, walkBounds.maxX - 36);
+        this.goalY = rand(walkBounds.minY + 36, walkBounds.maxY - 36);
       }
-      if (this.speechCooldown <= 0 && Math.random() < dt * 0.25) {
-        this.speechCooldown = rand(5.0, 10.5);
+      this._steerStep(dt, sp, env, threats, true);
+    } else if (this.state === 'hide') {
+      // Crouched behind workshop cover, nervously peeking!
+      this.moving = false;
+      this.fear = Math.max(0, this.fear - dt * (workshopThreat > 1 ? 0.45 : 1.1));
+      this.hideTimer -= dt;
+
+      // Gently turn toward peek angle (looking out past cover toward the room / threat)
+      if (this.goalFace !== null) {
+        const diff = angleDiff(this.goalFace, this.heading);
+        this.heading += diff * Math.min(1, dt * 6);
+      }
+
+      if (this.speechCooldown <= 0 && Math.random() < dt * 0.24) {
+        this.speechCooldown = rand(4.2, 8.0);
         const scr = isoToScreen(iso, this.p[0].x, this.p[0].y, this.p[0].z);
-        fx.addSpeechPopup(scr.sx, scr.sy - 42, pick(CHEERFUL_LINES), false, this.p[0]);
-      }
-    }
-
-    this.moving = this.state !== 'work' && this.pause <= 0;
-    if (this.moving) {
-      let nx = this.x + Math.cos(this.heading) * sp * dt;
-      let ny = this.y + Math.sin(this.heading) * sp * dt;
-
-      // Gently bounce off corridor bounds without locking up in corners
-      if (nx < walkBounds.minX) {
-        nx = walkBounds.minX;
-        this.heading = Math.atan2(Math.sin(this.heading), Math.abs(Math.cos(this.heading)));
-      } else if (nx > walkBounds.maxX) {
-        nx = walkBounds.maxX;
-        this.heading = Math.atan2(Math.sin(this.heading), -Math.abs(Math.cos(this.heading)));
-      }
-      if (ny < walkBounds.minY) {
-        ny = walkBounds.minY;
-        this.heading = Math.atan2(Math.abs(Math.sin(this.heading)), Math.cos(this.heading));
-      } else if (ny > walkBounds.maxY) {
-        ny = walkBounds.maxY;
-        this.heading = Math.atan2(-Math.abs(Math.sin(this.heading)), Math.cos(this.heading));
+        fx.addSpeechPopup(scr.sx, scr.sy - 36, pick(this.peek > 0.35 ? PEEK_LINES : HIDE_LINES), false, this.p[0]);
       }
 
-      // Steer smoothly around the spike planter, fireplace & toy crusher press!
-      const { press } = env;
-      const inSpikes = nx > spikeBox.x0 - 24 && nx < spikeBox.x1 + 24 && ny > spikeBox.y0 - 24 && ny < spikeBox.y1 + 24;
-      const inFire = nx < fireplace.x1 + 28 && ny > fireplace.y0 - 22 && ny < fireplace.y1 + 22;
-      const inPress = press && nx > press.x0 - 24 && nx < press.x1 + 24 && ny > press.y0 - 24 && ny < press.y1 + 24;
-      if (inSpikes || inFire || inPress) {
-        const obsX = inSpikes
-          ? (spikeBox.x0 + spikeBox.x1) * 0.5
-          : inPress
-            ? press.centerX
-            : fireplace.x0;
-        const obsY = inSpikes
-          ? (spikeBox.y0 + spikeBox.y1) * 0.5
-          : inPress
-            ? press.centerY
-            : (fireplace.y0 + fireplace.y1) * 0.5;
-        this.heading = Math.atan2(this.y - obsY, this.x - obsX);
+      // Emerge back to workshop life (and clean up any mess left behind!) once danger passes
+      if (this.hideTimer <= 0 && this.fear <= 0 && workshopThreat <= 0.6 && grabs.size === 0) {
+        this.hidingSpotId = null;
+        this.state = 'walk';
+        this.aiMode = 'idle';
+        this._pickNextCalmTask(env);
+      }
+    } else if (this.fear > 0 || this.state === 'panic') {
+      // Fleeing intelligently toward the safest available cover spot!
+      this.fear = Math.max(0, this.fear - dt * (workshopThreat > 1 ? 0.65 : 1.0));
+      this.state = 'panic';
+      this.pause = 0;
+      sp = this.speed * 1.92;
+
+      // Pick or verify a cover spot
+      if (!this.hidingSpotId) {
+        this._pickHidingSpot(env, threats, t);
       } else {
-        this.x = nx;
-        this.y = ny;
-        this.phase += (sp * dt) / (0.092 * this.L);
+        // Re-evaluate if a threat moved right onto our chosen hiding spot before we arrived
+        for (const th of threats) {
+          if (Math.hypot(this.goalX - th.x, this.goalY - th.y) < 92) {
+            this.compromisedSpots.set(this.hidingSpotId, t + 5.0);
+            this._pickHidingSpot(env, threats, t);
+            break;
+          }
+        }
+      }
+
+      const distToCover = Math.hypot(this.goalX - this.x, this.goalY - this.y);
+      if (this.hidingSpotId && distToCover < 16) {
+        // Arrived safely behind cover — crouch down & hide!
+        this.x = this.goalX;
+        this.y = this.goalY;
+        this.state = 'hide';
+        this.aiMode = 'hiding';
+        this.moving = false;
+        this.hideTimer = rand(3.2, 6.2);
+        this.peekPhase = rand(0, Math.PI * 2);
+        if (this.speechCooldown <= 0 && Math.random() < 0.65) {
+          this.speechCooldown = rand(3.0, 6.0);
+          const scr = isoToScreen(iso, this.p[0].x, this.p[0].y, this.p[0].z);
+          fx.addSpeechPopup(scr.sx, scr.sy - 36, pick(HIDE_LINES), false, this.p[0]);
+        }
+      } else if (this.fear <= 0 && workshopThreat <= 0.6 && grabs.size === 0) {
+        // Calmed down before reaching cover
+        this.hidingSpotId = null;
+        this.state = 'walk';
+        this.aiMode = 'idle';
+        this._pickNextCalmTask(env);
+      } else {
+        this.moving = true;
+        this._steerStep(dt, sp, env, threats, true);
+        // Stuck detector while fleeing -> pick another hiding spot
+        if (Math.hypot(this.x - this.lastPosX, this.y - this.lastPosY) < sp * dt * 0.2) {
+          this.stuckTimer += dt;
+          if (this.stuckTimer > 0.85) {
+            if (this.hidingSpotId) this.compromisedSpots.set(this.hidingSpotId, t + 4.0);
+            this._pickHidingSpot(env, threats, t);
+          }
+        } else {
+          this.stuckTimer = Math.max(0, this.stuckTimer - dt * 2);
+        }
+      }
+    } else {
+      // 3. Peaceful Santa's Workshop Mode: clean messes/fix windows, craft toys, deliver gifts!
+      if (!this.stationId && !this.cleanupTarget && this.state !== 'work') {
+        this._pickNextCalmTask(env);
+      }
+
+      if (this.state === 'work') {
+        this.moving = false;
+        this.stateTimer -= dt;
+
+        // Turn cleanly to face the workshop object or mess we're working on
+        if (this.goalFace !== null) {
+          const diff = angleDiff(this.goalFace, this.heading);
+          this.heading += diff * Math.min(1, dt * 8.5);
+        }
+
+        if (this.cleanupTarget) {
+          const ct = this.cleanupTarget;
+          const wp = this.workPoint || { x: this.x, y: this.y, z: 24 };
+
+          if (ct.kind === 'corpse') {
+            const corpse = ct.corpseElf;
+            if (!corpse || corpse.held > 0 || corpse.alpha <= 0.02 || !corpse.isOverFloor(iso)) {
+              this.cleanupTarget = null;
+              this._pickNextCalmTask(env);
+            } else {
+              // Gently sweep & fade away the fallen coworker (unimpaling cleanly if stuck on spikes!)
+              corpse.alpha = Math.max(0, corpse.alpha - dt * 0.55);
+              if (corpse.alpha < 0.5 && corpse.hasImpaledPoint) {
+                for (const pt of corpse.p) {
+                  pt.impaledOn = null;
+                  pt.pin = false;
+                }
+                corpse.hasImpaledPoint = false;
+              }
+              this.workActionCooldown -= dt;
+              if (this.workActionCooldown <= 0) {
+                this.workActionCooldown = rand(0.32, 0.48);
+                fx.emitSoapBubbles3D(corpse.p[2].x, corpse.p[2].y, Math.max(10, corpse.p[2].z), 3);
+                fx.emitCraftSparkle3D(corpse.p[2].x, corpse.p[2].y, Math.max(12, corpse.p[2].z), '#dff7ff', 2);
+                audio.playMopSoft();
+              }
+              if (corpse.alpha <= 0.02) {
+                fx.emitCraftSparkle3D(corpse.p[2].x, corpse.p[2].y, Math.max(14, corpse.p[2].z), '#ffe066', 6);
+                this.cleanupTarget = null;
+                this._pickNextCalmTask(env);
+              }
+            }
+          } else if (ct.kind === 'mess') {
+            this.workActionCooldown -= dt;
+            if (this.workActionCooldown <= 0) {
+              this.workActionCooldown = rand(0.28, 0.40);
+              fx.emitSoapBubbles3D(wp.x, wp.y, wp.z, 3);
+              audio.playMopSoft();
+              const finished = fx.scrubMess(ct.messId, 0.36);
+              if (finished) {
+                fx.emitCraftSparkle3D(wp.x, wp.y, wp.z + 8, '#dff7ff', 6);
+                this.cleanupTarget = null;
+                this._pickNextCalmTask(env);
+              }
+            }
+          } else if (ct.kind === 'window') {
+            const win = (env.windows || []).find((w) => w.id === ct.windowId);
+            if (!win || !win.broken) {
+              this.cleanupTarget = null;
+              this._pickNextCalmTask(env);
+            } else {
+              this.workActionCooldown -= dt;
+              if (this.workActionCooldown <= 0) {
+                this.workActionCooldown = rand(0.45, 0.65);
+                fx.emitSawdust3D(wp.x, wp.y, wp.z, 3);
+                fx.emitCraftSparkle3D(wp.x, wp.y, wp.z, '#b8eeff', 3);
+                audio.playHammerTap();
+              }
+              if (this.stateTimer <= 0) {
+                if (env.onRepairWindow) env.onRepairWindow(ct.windowId);
+                fx.emitCraftSparkle3D(wp.x, wp.y, wp.z, '#ffe066', 8);
+                audio.playCraftClink();
+                const scr = isoToScreen(iso, this.p[0].x, this.p[0].y, this.p[0].z);
+                fx.addSpeechPopup(scr.sx, scr.sy - 42, 'Good as new!', false, this.p[0]);
+                this.speechCooldown = rand(3.5, 6.5);
+                this.cleanupTarget = null;
+                this._pickNextCalmTask(env);
+              }
+            }
+          }
+        } else {
+          // Normal toy-making craft effects (sawdust, hammer taps, paint flecks, wrench clinks!)
+          this.workActionCooldown -= dt;
+          if (this.workActionCooldown <= 0) {
+            this.workActionCooldown = this.workKind === 'saw_wood'
+              ? rand(0.32, 0.52)
+              : this.prop === 'hammer'
+                ? rand(0.58, 0.82)
+                : rand(0.68, 1.05);
+            this._emitWorkEffect(fx, audio);
+          }
+
+          if (this.stateTimer <= 0) {
+            const finishedStation = (env.stations || []).find((st) => st.id === this.stationId);
+            if (this.carryingGift && this.workPoint) {
+              fx.emitCraftSparkle3D(this.workPoint.x, this.workPoint.y, this.workPoint.z + 6, '#ffe066', 6);
+              audio.playCraftClink();
+            }
+            if (finishedStation && finishedStation.nextChain === 'wb_train' && Math.random() < 0.65) {
+              this._pickNextCalmTask(env, 'wb_train', false);
+            } else if (finishedStation && finishedStation.nextChain === 'deliver' && Math.random() < 0.72) {
+              this._pickNextCalmTask(env, null, true);
+            } else {
+              this._pickNextCalmTask(env, null, false);
+            }
+          }
+        }
+
+        // Contextual cheerful workshop / cleaning chatter
+        if (this.speechCooldown <= 0 && Math.random() < dt * 0.28) {
+          this.speechCooldown = rand(5.2, 10.5);
+          const lines = WORK_LINES[this.workKind] || CHEERFUL_LINES;
+          const scr = isoToScreen(iso, this.p[0].x, this.p[0].y, this.p[0].z);
+          fx.addSpeechPopup(scr.sx, scr.sy - 42, pick(lines), false, this.p[0]);
+        }
+      } else {
+        // If our assigned cleanup target vanished while walking over, pick a fresh task right away
+        if (this.cleanupTarget) {
+          const ct = this.cleanupTarget;
+          const stillValid = ct.kind === 'window'
+            ? (env.windows || []).some((w) => w.id === ct.windowId && w.broken)
+            : ct.kind === 'mess'
+              ? (env.messes || []).some((m) => m.id === ct.messId)
+              : Boolean(ct.corpseElf && ct.corpseElf.dead && ct.corpseElf.held === 0 && ct.corpseElf.alpha > 0.05 && ct.corpseElf.isOverFloor(iso));
+          if (!stillValid) {
+            this.cleanupTarget = null;
+            this._pickNextCalmTask(env);
+          }
+        }
+
+        // Walking purposefully to assigned station or cleanup spot!
+        const distToGoal = Math.hypot(this.goalX - this.x, this.goalY - this.y);
+        const arriveR = this.cleanupTarget ? 24 : 16;
+        if (distToGoal < arriveR) {
+          this.state = 'work';
+          this.aiMode = this.cleanupTarget ? 'cleaning' : 'working';
+          this.moving = false;
+          this.stateTimer = this.cleanupTarget
+            ? (this.cleanupTarget.kind === 'window' ? rand(2.0, 2.8) : rand(2.6, 3.6))
+            : (this.carryingGift ? rand(2.0, 3.4) : rand(3.6, 6.8));
+          this.workActionCooldown = rand(0.18, 0.36);
+        } else {
+          this.moving = true;
+          this._steerStep(dt, this.cleanupTarget ? sp * 1.18 : sp, env, threats, false);
+
+          if (this.speechCooldown <= 0 && Math.random() < dt * 0.14) {
+            this.speechCooldown = rand(6.0, 12.0);
+            const lines = this.cleanupTarget
+              ? (WORK_LINES[this.workKind] || CHEERFUL_LINES)
+              : (this.carryingGift ? WORK_LINES.deliver : CHEERFUL_LINES);
+            const scr = isoToScreen(iso, this.p[0].x, this.p[0].y, this.p[0].z);
+            fx.addSpeechPopup(scr.sx, scr.sy - 42, pick(lines), false, this.p[0]);
+          }
+
+          if (Math.hypot(this.x - this.lastPosX, this.y - this.lastPosY) < sp * dt * 0.18) {
+            this.stuckTimer += dt;
+            if (this.stuckTimer > 1.15) {
+              if (this.cleanupTarget && distToGoal < 70) {
+                // Close enough to reach over with the mop/hammer!
+                this.state = 'work';
+                this.aiMode = 'cleaning';
+                this.moving = false;
+                this.stateTimer = this.cleanupTarget.kind === 'window' ? rand(2.0, 2.8) : rand(2.6, 3.6);
+                this.workActionCooldown = 0.2;
+              } else {
+                this.cleanupTarget = null;
+                this._pickNextCalmTask(env);
+              }
+            }
+          } else {
+            this.stuckTimer = Math.max(0, this.stuckTimer - dt * 2);
+          }
+        }
       }
     }
+
+    this.lastPosX = this.x;
+    this.lastPosY = this.y;
 
     this.pose(t);
     for (let i = 0; i < 11; i++) {
@@ -1561,8 +2558,39 @@ export class Elf {
       pt.x = this.tp[i][0]; pt.y = this.tp[i][1]; pt.z = this.tp[i][2];
     }
 
-    if (this.hp < 40 && Math.random() < dt * 2.5) {
+    // Calm surviving elves patch themselves up & wash off scuffs so they don't keep bleeding while cleaning!
+    if (this.alive && this.bleed === 0 && !this.onFire && this.fear <= 0 && workshopThreat <= 0.6 && (this.state === 'walk' || this.state === 'work')) {
+      if (this.hp < 100) this.hp = Math.min(100, this.hp + dt * 22);
+      if (this.bloodiness > 0) this.bloodiness = Math.max(0, this.bloodiness - dt * 0.35);
+      if (this.burnAmount > 0) this.burnAmount = Math.max(0, this.burnAmount - dt * 0.22);
+      for (const pt of this.p) {
+        if (pt.bleedTimer > 0) pt.bleedTimer = 0;
+      }
+      if (this.hp >= 85 && this.bloodiness < 0.08 && this.gore.length > 0) {
+        this.gore.length = 0;
+      }
+    }
+
+    // Only drip blood from low HP while actively panicked/under attack (never while peacefully cleaning up!)
+    if (this.hp < 40 && (this.fear > 0 || workshopThreat > 0.6) && Math.random() < dt * 2.5) {
       fx.sprayBlood3D(this.p[0].x, this.p[0].y, this.p[0].z, 0, 0, -1, 1, 60);
+    }
+  }
+
+  _flushFromHide(t, iso, fx, audio) {
+    if (this.hidingSpotId) {
+      this.compromisedSpots.set(this.hidingSpotId, t + 7.5);
+    }
+    this.hidingSpotId = null;
+    this.state = 'panic';
+    this.aiMode = 'to_hide';
+    this.fear = Math.max(this.fear, rand(4.5, 6.8));
+    this.hideTimer = 0;
+    if (this.speechCooldown <= 0) {
+      this.speechCooldown = rand(1.8, 3.6);
+      const scr = isoToScreen(iso, this.p[0].x, this.p[0].y, this.p[0].z);
+      fx.addSpeechPopup(scr.sx, scr.sy - 42, pick(FLUSH_LINES), true, this.p[0]);
+      if (Math.random() < 0.45) audio.playScream(1.05);
     }
   }
 
@@ -1813,7 +2841,31 @@ export class Elf {
 
     const drawLeftLeg = () => { drawBoneSeg(S[6], 7.0 * s, pantsCol, true); drawBoneSeg(S[7], 6.4 * s, pantsCol, true); drawShoe(S[7]); };
     const drawRightLeg = () => { drawBoneSeg(S[8], 7.0 * s, pantsCol, true); drawBoneSeg(S[9], 6.4 * s, pantsCol, true); drawShoe(S[9]); };
-    const drawLeftArm = () => { drawBoneSeg(S[2], 6.5 * s, tunicCol, false); drawBoneSeg(S[3], 5.8 * s, tunicCol, false); drawHand(S[3].b); };
+    const drawLeftArm = () => {
+      drawBoneSeg(S[2], 6.5 * s, tunicCol, false);
+      drawBoneSeg(S[3], 5.8 * s, tunicCol, false);
+      drawHand(S[3].b);
+
+      if (this.prop === 'list' && !S[2].cut && !S[3].cut) {
+        const lh = scr[4];
+        ctx.save();
+        ctx.translate(lh.sx, lh.sy - 2 * s);
+        ctx.rotate(-0.14 * this.dir);
+        ctx.fillStyle = '#fff5d8'; ctx.strokeStyle = INK; ctx.lineWidth = 2.0;
+        ctx.beginPath(); ctx.roundRect(-7 * s, -9 * s, 14 * s, 17 * s, 2.5); ctx.fill(); ctx.stroke();
+        // Tiny red/green checklist scribbles on Santa's list!
+        ctx.strokeStyle = '#d9382e'; ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(-4 * s, -4.5 * s); ctx.lineTo(4 * s, -4.5 * s);
+        ctx.moveTo(-4 * s, 0); ctx.lineTo(3 * s, 0);
+        ctx.stroke();
+        ctx.strokeStyle = '#3c9a4c';
+        ctx.beginPath();
+        ctx.moveTo(-4 * s, 4.5 * s); ctx.lineTo(4 * s, 4.5 * s);
+        ctx.stroke();
+        ctx.restore();
+      }
+    };
     const drawRightArm = () => {
       drawBoneSeg(S[4], 6.5 * s, tunicCol, false);
       drawBoneSeg(S[5], 5.8 * s, tunicCol, false);
@@ -1828,6 +2880,77 @@ export class Elf {
         ctx.fillRect(-2 * s, -15 * s, 4 * s, 17 * s); ctx.strokeRect(-2 * s, -15 * s, 4 * s, 17 * s);
         ctx.fillStyle = '#d9382e';
         ctx.beginPath(); ctx.roundRect(-7.5 * s, -21 * s, 15 * s, 7.5 * s, 3); ctx.fill(); ctx.stroke();
+        ctx.restore();
+      } else if (this.prop === 'brush' && !S[4].cut && !S[5].cut) {
+        const rh = scr[6], re = scr[5];
+        ctx.save();
+        ctx.translate(rh.sx, rh.sy);
+        ctx.rotate(Math.atan2(rh.sy - re.sy, rh.sx - re.sx) - 0.35 * this.dir);
+        ctx.fillStyle = '#c4864b'; ctx.strokeStyle = INK; ctx.lineWidth = 1.9;
+        ctx.fillRect(-1.7 * s, -13 * s, 3.4 * s, 14 * s); ctx.strokeRect(-1.7 * s, -13 * s, 3.4 * s, 14 * s);
+        ctx.fillStyle = '#c5d0d8';
+        ctx.fillRect(-2.4 * s, -16 * s, 4.8 * s, 3.5 * s); ctx.strokeRect(-2.4 * s, -16 * s, 4.8 * s, 3.5 * s);
+        ctx.fillStyle = this.paintColor;
+        ctx.beginPath();
+        ctx.moveTo(-3 * s, -16 * s); ctx.lineTo(0, -23 * s); ctx.lineTo(3 * s, -16 * s);
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.restore();
+      } else if (this.prop === 'wrench' && !S[4].cut && !S[5].cut) {
+        const rh = scr[6], re = scr[5];
+        ctx.save();
+        ctx.translate(rh.sx, rh.sy);
+        ctx.rotate(Math.atan2(rh.sy - re.sy, rh.sx - re.sx) - 0.4 * this.dir);
+        ctx.fillStyle = '#b9c6d0'; ctx.strokeStyle = INK; ctx.lineWidth = 2.0;
+        ctx.fillRect(-2.1 * s, -15 * s, 4.2 * s, 16 * s); ctx.strokeRect(-2.1 * s, -15 * s, 4.2 * s, 16 * s);
+        ctx.beginPath();
+        ctx.arc(0, -17.5 * s, 5.2 * s, 0.35 * Math.PI, 2.15 * Math.PI);
+        ctx.lineTo(0, -16 * s);
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
+        ctx.restore();
+      } else if (this.prop === 'ornament' && !S[4].cut && !S[5].cut) {
+        const rh = scr[6];
+        ctx.save();
+        ctx.translate(rh.sx, rh.sy - 2 * s);
+        ctx.fillStyle = '#ffe066'; ctx.strokeStyle = INK; ctx.lineWidth = 1.9;
+        ctx.fillRect(-2 * s, -7.5 * s, 4 * s, 3 * s); ctx.strokeRect(-2 * s, -7.5 * s, 4 * s, 3 * s);
+        ctx.fillStyle = this.giftColor;
+        ctx.beginPath(); ctx.arc(0, 0, 5.5 * s, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+        ctx.beginPath(); ctx.arc(-1.8 * s, -1.8 * s, 1.7 * s, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      } else if (this.prop === 'plank' && !S[4].cut && !S[5].cut) {
+        const gx = (scr[4].sx + scr[6].sx) * 0.5;
+        const gy = (scr[4].sy + scr[6].sy) * 0.5 - 2 * s;
+        const ang = Math.atan2(scr[6].sy - scr[4].sy, scr[6].sx - scr[4].sx);
+        ctx.save();
+        ctx.translate(gx, gy);
+        ctx.rotate(ang);
+        ctx.fillStyle = '#dfb070'; ctx.strokeStyle = INK; ctx.lineWidth = 2.1;
+        ctx.beginPath(); ctx.roundRect(-14 * s, -3.6 * s, 28 * s, 7.2 * s, 2); ctx.fill(); ctx.stroke();
+        ctx.restore();
+      } else if (this.prop === 'mop' && !S[4].cut && !S[5].cut) {
+        const lh = scr[4], rh = scr[6];
+        const mx = (lh.sx + rh.sx) * 0.5;
+        const my = (lh.sy + rh.sy) * 0.5;
+        const reachHigh = Boolean(this.workPoint && this.workPoint.z > 55 && this.state === 'work');
+        const dirSign = reachHigh ? -1 : 1;
+        const tilt = (this.state === 'work' ? Math.sin(time * 8.4 + this.id) * 0.28 : 0.18) * this.dir;
+        ctx.save();
+        ctx.translate(mx, my);
+        ctx.rotate(tilt);
+        // Wooden mop handle
+        ctx.fillStyle = '#c4864b'; ctx.strokeStyle = INK; ctx.lineWidth = 2.0;
+        ctx.fillRect(-1.8 * s, dirSign > 0 ? -10 * s : -26 * s, 3.6 * s, 34 * s);
+        ctx.strokeRect(-1.8 * s, dirSign > 0 ? -10 * s : -26 * s, 3.6 * s, 34 * s);
+        // Frothy soapy mop head
+        const hy = dirSign > 0 ? 24 * s : -26 * s;
+        ctx.fillStyle = '#e8f7ff';
+        ctx.beginPath();
+        ctx.roundRect(-8.5 * s, hy - 3.5 * s, 17 * s, 8.5 * s, 4 * s);
+        ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#8ad8f5';
+        ctx.fillRect(-6 * s, hy - 1 * s, 12 * s, 2.6 * s);
         ctx.restore();
       } else if (this.prop === 'gift' && !S[4].cut && !S[5].cut) {
         const gx = (scr[4].sx + scr[6].sx) * 0.5;
@@ -1964,8 +3087,9 @@ export class Elf {
     }
 
     // Expressions
-    const eyeShift = (this.state === 'walk' || this.state === 'work' || this.state === 'panic') ? this.dir * 1.8 * s : 0;
-    const isScared = this.held > 0 || this.fear > 0 || this.state === 'panic' || this.hasImpaledPoint || this.onFire;
+    const eyeShift = (this.state === 'walk' || this.state === 'work' || this.state === 'panic' || this.state === 'hide') ? this.dir * 1.8 * s : 0;
+    const isHiding = this.state === 'hide' && this.held === 0 && !this.onFire && !this.hasImpaledPoint;
+    const isScared = !isHiding && (this.held > 0 || this.fear > 0 || this.state === 'panic' || this.hasImpaledPoint || this.onFire);
     if (!this.alive) {
       ctx.strokeStyle = burn > 0.5 ? '#f5efe6' : INK;
       ctx.lineWidth = 2.3;
@@ -1980,6 +3104,21 @@ export class Elf {
       ctx.beginPath(); ctx.ellipse(eyeShift, 7 * s, 4.3 * s, 2.8 * s, 0, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#ff6b81'; ctx.strokeStyle = INK; ctx.lineWidth = 1.7;
       ctx.beginPath(); ctx.ellipse(eyeShift + 2 * s, 9.6 * s, 2.8 * s, 4 * s, 0.25, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    } else if (isHiding) {
+      // Nervous wide darting eyes & quiet tense mouth while hiding behind cover!
+      const dart = Math.sin(time * 3.8 + this.id * 1.7) * 1.6 * s;
+      for (const ex of [-5 * s + eyeShift, 5 * s + eyeShift]) {
+        ctx.fillStyle = '#ffffff'; ctx.strokeStyle = INK; ctx.lineWidth = 1.8;
+        ctx.beginPath(); ctx.arc(ex, -0.8 * s, 3.6 * s, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = INK;
+        ctx.beginPath(); ctx.arc(ex + dart, -0.8 * s, 1.35 * s, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.strokeStyle = INK; ctx.lineWidth = 1.9; ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-3.2 * s + eyeShift, 6.2 * s);
+      ctx.quadraticCurveTo(-1 * s + eyeShift, 4.8 * s, 0.5 * s + eyeShift, 6.4 * s);
+      ctx.quadraticCurveTo(2 * s + eyeShift, 7.6 * s, 3.5 * s + eyeShift, 6.0 * s);
+      ctx.stroke();
     } else if (isScared) {
       for (const ex of [-5 * s + eyeShift, 5 * s + eyeShift]) {
         ctx.fillStyle = '#ffffff'; ctx.strokeStyle = INK; ctx.lineWidth = 1.9;

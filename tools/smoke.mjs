@@ -321,14 +321,11 @@ try {
   );
   await shot('desktop-action');
 
-  // Test More Elves + Tidy Up (should also repair windows & reset press!)
+  // Test More Elves button & verify Tidy Up button was removed in favor of autonomous elf cleanup!
   await evalJS('document.getElementById("btn-spawn").click()');
   await sleep(150);
-  await evalJS('document.getElementById("btn-clean").click()');
-  await sleep(150);
-  const sClean = await evalJS('window.__WORKSHOP__.getState()');
-  assert(sClean.casualties === 0 && sClean.aliveCount === 7, 'Tidy Up should reset casualties and elves');
-  assert(sClean.windows.every((w) => !w.broken), 'Tidy Up should repair broken windows');
+  const hasCleanBtn = await evalJS('Boolean(document.getElementById("btn-clean"))');
+  assert(!hasCleanBtn, 'Tidy Up button should be removed');
 
   // 2. Portrait Mobile (390x844) with touch emulation
   await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });

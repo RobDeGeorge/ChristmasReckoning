@@ -78,6 +78,15 @@ export class WorkshopScene {
     return false;
   }
 
+  repairWindow(id) {
+    const win = this.windows.find((w) => w.id === id);
+    if (win && win.broken) {
+      win.broken = false;
+      return true;
+    }
+    return false;
+  }
+
   resetWindows() {
     for (const w of this.windows) w.broken = false;
   }
@@ -286,13 +295,158 @@ export class WorkshopScene {
       centerZ: 44,
     };
 
-    // Safe central floor region for walking elves (avoids hazards until grabbed/bowled!)
-    const walkBounds = {
-      minX: 118,
-      maxX: roomW - 58,
-      minY: 148,
-      maxY: roomD - 58,
+    // Cozy Santa's Toy Crate & Stacked Gifts along the front-right floor edge
+    // (Balances the spike planter visually, anchors gift-packing work, and provides cover for hiding elves!)
+    const toyCrate = {
+      x0: 426,
+      x1: 498,
+      y0: 256,
+      y1: 332,
+      topZ: 40,
+      centerX: 462,
+      centerY: 294,
     };
+
+    // Full interior floor walk bounds (leaves generous 22-26px corridors around the spike planter & walls!)
+    const walkBounds = {
+      minX: 20,
+      maxX: roomW - 20,
+      minY: 20,
+      maxY: roomD - 20,
+    };
+
+    // Solid 2D floor obstacle footprints matching exact furniture bases (with pad=12 in elf steering,
+    // every walkway — including behind/beside the candy-cane planter — is >= 22 units wide with zero pinch!)
+    const obstacles = [
+      { id: 'fireplace', kind: 'rect', x0: 0, x1: 72, y0: 180, y1: 336 },
+      { id: 'tree', kind: 'circle', x: tree.x, y: tree.y, r: 44 },
+      { id: 'spikeBox', kind: 'rect', x0: 56, x1: 152, y0: 382, y1: 462 },
+      { id: 'bench_press', kind: 'rect', x0: 208, x1: 504, y0: 16, y1: 126 },
+      { id: 'toyCrate', kind: 'rect', x0: toyCrate.x0, x1: toyCrate.x1, y0: toyCrate.y0, y1: toyCrate.y1 },
+    ];
+
+    // Interactive workshop stations where elves craft, saw, paint, tune, pack & deliver toys!
+    const stations = [
+      {
+        id: 'wb_train',
+        x: 356,
+        y: 148,
+        face: -Math.PI * 0.5,
+        kind: 'hammer_train',
+        tools: ['hammer', 'brush'],
+        workPoint: { x: 352, y: 80, z: 86 },
+        weight: 2.3,
+        nextChain: 'deliver',
+      },
+      {
+        id: 'wb_saw',
+        x: 274,
+        y: 148,
+        face: -Math.PI * 0.5,
+        kind: 'saw_wood',
+        tools: ['plank'],
+        workPoint: { x: 276, y: 78, z: 74 },
+        weight: 1.9,
+        nextChain: 'wb_train',
+      },
+      {
+        id: 'wb_side',
+        x: 186,
+        y: 92,
+        face: 0,
+        kind: 'hammer_bench',
+        tools: ['hammer', 'wrench'],
+        workPoint: { x: 214, y: 88, z: 72 },
+        weight: 1.2,
+        nextChain: 'deliver',
+      },
+      {
+        id: 'press_tune',
+        x: 456,
+        y: 146,
+        face: -Math.PI * 0.5,
+        kind: 'tune_press',
+        tools: ['wrench', 'hammer'],
+        workPoint: { x: 456, y: 106, z: 54 },
+        weight: 1.35,
+        nextChain: 'deliver',
+      },
+      {
+        id: 'crate_pack',
+        x: 402,
+        y: 294,
+        face: 0,
+        kind: 'pack_crate',
+        tools: ['hammer', 'gift'],
+        workPoint: { x: 432, y: 294, z: 46 },
+        weight: 1.9,
+        isDelivery: true,
+      },
+      {
+        id: 'crate_wrap',
+        x: 458,
+        y: 356,
+        face: -Math.PI * 0.5,
+        kind: 'pack_crate',
+        tools: ['gift', 'brush'],
+        workPoint: { x: 460, y: 324, z: 46 },
+        weight: 1.4,
+        isDelivery: true,
+      },
+      {
+        id: 'tree_decor',
+        x: 112,
+        y: 112,
+        face: -Math.PI * 0.75,
+        kind: 'decorate_tree',
+        tools: ['ornament', 'gift'],
+        workPoint: { x: 82, y: 82, z: 62 },
+        weight: 1.3,
+        isDelivery: true,
+      },
+      {
+        id: 'door_list',
+        x: 148,
+        y: 54,
+        face: -Math.PI * 0.5,
+        kind: 'check_list',
+        tools: ['list'],
+        workPoint: { x: 148, y: 16, z: 54 },
+        weight: 0.9,
+      },
+      {
+        id: 'rug_craft_1',
+        x: 242,
+        y: 298,
+        face: 0.45,
+        kind: 'floor_craft',
+        tools: ['gift', 'list'],
+        workPoint: { x: 258, y: 306, z: 24 },
+        weight: 0.95,
+      },
+      {
+        id: 'rug_craft_2',
+        x: 306,
+        y: 258,
+        face: 2.55,
+        kind: 'floor_craft',
+        tools: ['gift', 'list'],
+        workPoint: { x: 290, y: 268, z: 24 },
+        weight: 0.95,
+      },
+    ];
+
+    // Real 3D cover spots behind workshop furniture where scared elves crouch & peek!
+    const hidingSpots = [
+      { id: 'hide_fireplace', x: 32, y: 150, coverX: 38, coverY: 248, peekFace: 0.55 },
+      { id: 'hide_spikes_back', x: 102, y: 358, coverX: 104, coverY: 422, peekFace: 1.25 },
+      { id: 'hide_spikes_left', x: 31, y: 422, coverX: 104, coverY: 422, peekFace: 0.15 },
+      { id: 'hide_workbench', x: 184, y: 80, coverX: 280, coverY: 78, peekFace: 1.25 },
+      { id: 'hide_crate_back', x: 462, y: 232, coverX: 462, coverY: 294, peekFace: 1.9 },
+      { id: 'hide_crate_left', x: 404, y: 294, coverX: 462, coverY: 294, peekFace: 2.85 },
+      { id: 'hide_door_nook', x: 132, y: 36, coverX: 64, coverY: 64, peekFace: 1.4 },
+      { id: 'hide_press_corner', x: 478, y: 146, coverX: 459, coverY: 65, peekFace: 2.25 },
+    ];
 
     return {
       isCompact,
@@ -307,11 +461,15 @@ export class WorkshopScene {
       spikeBox,
       spikes,
       press,
+      toyCrate,
       windows: this.windows,
       door,
       workbench,
       sawblade,
       walkBounds,
+      obstacles,
+      stations,
+      hidingSpots,
       signRestX: cx,
       signRestY,
       signW,
@@ -1084,7 +1242,7 @@ export class WorkshopScene {
   // Returns exact 3D AABB renderable entries `{ x0, x1, y0, y1, z0, z1, draw(ctx) }`
   // sorted topologically with elves so elves cleanly walk in front of, behind, or on top of every fixture!
   getDepthRenderables(layout, time) {
-    const { iso, tree, fireplace, spikeBox, spikes, press, workbench, sawblade } = layout;
+    const { iso, tree, fireplace, spikeBox, spikes, press, toyCrate, workbench, sawblade } = layout;
     const colW = 12;
     const headerZ0 = press.topZ - 12;
     const tx0 = workbench.x1 - 66;
@@ -1158,6 +1316,15 @@ export class WorkshopScene {
         draw: (ctx) => this._drawIsoPressFront(ctx, iso, press, time),
       },
     ];
+
+    if (toyCrate) {
+      list.push({
+        x0: toyCrate.x0, x1: toyCrate.x1,
+        y0: toyCrate.y0, y1: toyCrate.y1,
+        z0: 0, z1: toyCrate.topZ + 28,
+        draw: (ctx) => this._drawIsoToyCrate(ctx, iso, toyCrate),
+      });
+    }
 
     // Add each sharpened candy-cane spike as its own 3D renderable!
     for (let i = 0; i < spikes.length; i++) {
@@ -1907,6 +2074,90 @@ export class WorkshopScene {
       ctx.lineWidth = 1.8;
       ctx.beginPath(); ctx.arc(wp.sx, wp.sy, 4.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     }
+    ctx.restore();
+  }
+
+  _drawIsoToyCrate(ctx, iso, crate) {
+    const { x0, x1, y0, y1, topZ } = crate;
+    ctx.save();
+
+    // Soft floor drop shadow
+    this._poly(ctx, iso, [
+      [x0 + 5, y0 + 5, 0], [x1 + 5, y0 + 5, 0], [x1 + 5, y1 + 5, 0], [x0 + 5, y1 + 5, 0],
+    ], 'rgba(42, 23, 16, 0.25)', null, 0);
+
+    // Warm timber slatted shipping crate body (0..topZ)
+    this._isoBox(ctx, iso, x0, y0, 0, x1, y1, topZ, {
+      top: '#c4864b', left: '#a66838', right: '#8c5228',
+    }, 2.8);
+
+    // Horizontal wooden plank lines on both visible crate faces
+    ctx.strokeStyle = 'rgba(42, 23, 16, 0.42)';
+    ctx.lineWidth = 1.8;
+    for (const z of [14, 27]) {
+      const l0 = isoToScreen(iso, x0, y1, z);
+      const l1 = isoToScreen(iso, x1, y1, z);
+      const r1 = isoToScreen(iso, x1, y0, z);
+      ctx.beginPath();
+      ctx.moveTo(l0.sx, l0.sy); ctx.lineTo(l1.sx, l1.sy); ctx.lineTo(r1.sx, r1.sy);
+      ctx.stroke();
+    }
+
+    // "TOYS" painted stencil plaque on front-left face (y = y1)
+    const tag = isoToScreen(iso, (x0 + x1) * 0.5, y1 + 1, topZ * 0.52);
+    ctx.save();
+    ctx.translate(tag.sx, tag.sy);
+    ctx.rotate(Math.atan2(iso.isoY, iso.isoX));
+    ctx.fillStyle = '#fff5e0';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.roundRect(-22, -8, 44, 16, 4); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#d9382e';
+    ctx.font = '700 9.5px Fredoka, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('TOYS', 0, 0.5);
+    ctx.restore();
+
+    // Recessed darker crate interior
+    const rim = 6;
+    this._poly(ctx, iso, [
+      [x0 + rim, y0 + rim, topZ],
+      [x1 - rim, y0 + rim, topZ],
+      [x1 - rim, y1 - rim, topZ],
+      [x0 + rim, y1 - rim, topZ],
+    ], '#5e3418', INK, 2);
+
+    // Stacked festive wrapped gifts & wooden toy peeking out of the crate!
+    // Back-left taller blue gift with yellow ribbon
+    this._isoBox(ctx, iso, x0 + 9, y0 + 9, topZ, x0 + 38, y0 + 38, topZ + 24, {
+      top: '#4da6e0', left: '#3b8ec4', right: '#2f729e',
+    }, 2.1);
+    this._poly(ctx, iso, [
+      [x0 + 21, y0 + 9, topZ + 24], [x0 + 26, y0 + 9, topZ + 24],
+      [x0 + 26, y0 + 38, topZ + 24], [x0 + 21, y0 + 38, topZ + 24],
+    ], '#ffe066', null, 0);
+    this._poly(ctx, iso, [
+      [x0 + 9, y0 + 21, topZ + 24], [x0 + 38, y0 + 21, topZ + 24],
+      [x0 + 38, y0 + 26, topZ + 24], [x0 + 9, y0 + 26, topZ + 24],
+    ], '#ffe066', null, 0);
+
+    // Front-right cheerful red gift with green bow
+    this._isoBox(ctx, iso, x0 + 32, y0 + 32, topZ, x1 - 9, y1 - 10, topZ + 18, {
+      top: '#e8493f', left: '#d9382e', right: '#b32820',
+    }, 2.1);
+    const bow = isoToScreen(iso, (x0 + 32 + x1 - 9) * 0.5, (y0 + 32 + y1 - 10) * 0.5, topZ + 19);
+    ctx.fillStyle = '#4cd964';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.ellipse(bow.sx - 4.5, bow.sy - 1, 4.8, 2.8, -0.35, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(bow.sx + 4.5, bow.sy - 1, 4.8, 2.8, 0.35, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+    // Little golden toy star block tucked in front-left corner
+    this._isoBox(ctx, iso, x0 + 10, y1 - 30, topZ, x0 + 28, y1 - 12, topZ + 14, {
+      top: '#ffe066', left: '#f4c542', right: '#d9a82b',
+    }, 2.0);
+
     ctx.restore();
   }
 
