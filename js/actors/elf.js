@@ -89,6 +89,65 @@ const BONES = [
 
 const RADII = [0.155, 0.075, 0.095, 0.045, 0.05, 0.045, 0.05, 0.05, 0.06, 0.05, 0.06];
 
+const CARROT_HUES = [
+  ['#f58220', '#ffab52', '#c95f10'],
+  ['#ee7417', '#fb9d45', '#bd560c'],
+  ['#f9902e', '#ffb966', '#d06a16'],
+];
+
+// One plump tapered carrot: leafy top at (sx, sy), tip pointing along `ang`
+export function drawCarrot(ctx, sx, sy, ang, len, hue = 0) {
+  const [body, light, ridge] = CARROT_HUES[hue % CARROT_HUES.length];
+  const w = len * 0.21;
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.rotate(ang);
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+
+  // Feathery green top (three leaves fanning out behind the shoulder)
+  for (const [la, ll, col] of [[-0.55, 0.42, '#2f8a3f'], [0.5, 0.40, '#2f8a3f'], [0, 0.52, '#49b35a']]) {
+    ctx.save();
+    ctx.rotate(la);
+    ctx.beginPath();
+    ctx.moveTo(1, 0);
+    ctx.quadraticCurveTo(-len * ll * 0.5, -w * 0.75, -len * ll, 0);
+    ctx.quadraticCurveTo(-len * ll * 0.5, w * 0.75, 1, 0);
+    ctx.closePath();
+    ctx.strokeStyle = INK; ctx.lineWidth = 3.4; ctx.stroke();
+    ctx.fillStyle = col; ctx.fill();
+    ctx.restore();
+  }
+
+  // Body
+  const bodyPath = () => {
+    ctx.beginPath();
+    ctx.moveTo(0, -w);
+    ctx.bezierCurveTo(len * 0.45, -w * 1.05, len * 0.8, -w * 0.35, len, 0);
+    ctx.bezierCurveTo(len * 0.8, w * 0.35, len * 0.45, w * 1.05, 0, w);
+    ctx.quadraticCurveTo(-w * 0.75, 0, 0, -w);
+    ctx.closePath();
+  };
+  bodyPath();
+  ctx.strokeStyle = INK; ctx.lineWidth = 3.8; ctx.stroke();
+  ctx.fillStyle = body; ctx.fill();
+
+  ctx.save();
+  bodyPath();
+  ctx.clip();
+  // Highlight along the upper edge + little growth rings
+  ctx.fillStyle = light;
+  ctx.beginPath(); ctx.ellipse(len * 0.3, -w * 0.75, len * 0.36, w * 0.5, 0.05, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = ridge; ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  for (const [f, side] of [[0.24, 1], [0.46, -1], [0.64, 1]]) {
+    ctx.moveTo(len * f, side * w);
+    ctx.lineTo(len * f + 0.6, side * w * 0.15);
+  }
+  ctx.stroke();
+  ctx.restore();
+  ctx.restore();
+}
+
 export class Elf extends RagdollActor {
   constructor(x, y, opts = {}) {
     const scale = rand(0.90, 1.06);
@@ -1661,16 +1720,8 @@ export class Elf extends RagdollActor {
         const gy = (scr[4].sy + scr[6].sy) * 0.5 - 2 * s;
         ctx.save();
         ctx.translate(gx, gy);
-        ctx.rotate(0.25 * this.dir);
-        ctx.fillStyle = '#f27d24'; ctx.strokeStyle = INK; ctx.lineWidth = 2.0;
-        ctx.beginPath();
-        ctx.moveTo(-8 * s, -3 * s);
-        ctx.lineTo(9 * s, 0);
-        ctx.lineTo(-8 * s, 3.5 * s);
-        ctx.closePath();
-        ctx.fill(); ctx.stroke();
-        ctx.fillStyle = '#3c9a4c';
-        ctx.beginPath(); ctx.ellipse(-10 * s, -1 * s, 4 * s, 2.2 * s, -0.3, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        if (this.dir < 0) ctx.scale(-1, 1);
+        drawCarrot(ctx, -9 * s, -1 * s, 0.25, 20 * s, this.id);
         ctx.restore();
       } else if (this.prop === 'mop' && !S[4].cut && !S[5].cut) {
         const lh = scr[4], rh = scr[6];

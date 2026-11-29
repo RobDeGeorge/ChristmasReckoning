@@ -6,11 +6,22 @@
 
 import { clamp, isoToScreen, setPointVel3D } from '../physics.js';
 import { BaseIsoScene, INK } from './baseScene.js';
-import { Elf, resolveFloorPoint } from '../actors/elf.js';
+import { Elf, resolveFloorPoint, drawCarrot } from '../actors/elf.js';
 import { Reindeer } from '../actors/reindeer.js';
 import { pick, rand } from '../actors/ragdoll.js';
 
 const MAX_STABLE_ACTORS = 16;
+
+// Carrot heap layout: [dx, dy, dz, screenAngle (tip direction), length, colour index, flipped],
+// sorted so the back / bottom carrots are drawn first. Flipped carrots lie leaves-outward.
+const CARROT_PILE = [
+  [-20, -20, 3, -2.6, 22, 1, 0], [-2, -24, 3, -0.5, 22, 0, 1], [-24, -2, 3, 2.7, 22, 2, 0], [16, -20, 3, -0.2, 23, 1, 0],
+  [-20, 16, 3, 3.0, 23, 0, 1], [-8, -8, 9, -1.0, 22, 2, 0], [6, -6, 9, 0.5, 23, 0, 1], [-8, 8, 9, 2.4, 22, 1, 0],
+  [22, -2, 3, 0.35, 23, 2, 0], [-2, 22, 3, 2.8, 23, 1, 0], [20, 16, 3, 0.7, 22, 0, 1], [8, 24, 3, 1.9, 22, 2, 0],
+  [24, 24, 2, 1.2, 21, 1, 0], [0, 0, 15, -0.35, 24, 0, 0], [4, 6, 13, 2.9, 22, 2, 1], [8, 8, 8, 0.9, 22, 1, 0],
+  [26, -22, 2, -0.6, 21, 0, 1], [-22, 26, 2, 2.2, 21, 2, 0], [26, 6, 2, 0.15, 21, 1, 1], [12, 14, 9, 0.4, 22, 2, 0],
+  [-14, 0, 12, -2.9, 22, 0, 1], [14, 26, 2, 1.5, 20, 0, 1],
+].sort((a, b) => (a[0] + a[1] + a[2] * 2.5) - (b[0] + b[1] + b[2] * 2.5));
 
 export class StablesScene extends BaseIsoScene {
   constructor() {
@@ -1500,17 +1511,16 @@ export class StablesScene extends BaseIsoScene {
     ctx.fillText('CARROTS', 0, 0.5);
     ctx.restore();
 
-    // Pile of bright orange carrots with leafy green tops poking out!
-    const topC = isoToScreen(iso, (x0 + x1) * 0.5, (y0 + y1) * 0.5, topZ + 4);
-    for (const [ox, oy, ang] of [[-12, 2, -0.5], [0, -3, 0.1], [12, 3, 0.55], [-5, 5, -0.2]]) {
-      ctx.save();
-      ctx.translate(topC.sx + ox, topC.sy + oy);
-      ctx.rotate(ang);
-      ctx.fillStyle = '#f27d24'; ctx.strokeStyle = INK; ctx.lineWidth = 1.9;
-      ctx.beginPath(); ctx.moveTo(-4, 6); ctx.lineTo(0, -10); ctx.lineTo(4, 6); ctx.closePath(); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#3c9a4c';
-      ctx.beginPath(); ctx.ellipse(0, -12, 5, 3, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.restore();
+    // Open crate mouth: plank rim around a shadowed interior
+    const rim = 5;
+    this._poly(ctx, iso, [[x0 + rim, y0 + rim, topZ], [x1 - rim, y0 + rim, topZ], [x1 - rim, y1 - rim, topZ], [x0 + rim, y1 - rim, topZ]], '#4a2913', INK, 2);
+
+    // Heaped pile of carrots spilling over the rim, drawn back-to-front
+    const cx = (x0 + x1) * 0.5, cy = (y0 + y1) * 0.5;
+    for (const [dx, dy, dz, ang, len, hue, flipped] of CARROT_PILE) {
+      const sp = isoToScreen(iso, cx + dx, cy + dy, topZ + dz);
+      if (flipped) drawCarrot(ctx, sp.sx + Math.cos(ang) * len * 0.5, sp.sy + Math.sin(ang) * len * 0.5, ang + Math.PI, len, hue);
+      else drawCarrot(ctx, sp.sx - Math.cos(ang) * len * 0.5, sp.sy - Math.sin(ang) * len * 0.5, ang, len, hue);
     }
     ctx.restore();
   }
