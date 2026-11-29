@@ -58,6 +58,15 @@ const BONES = [
   [0, 12, 0.20, 'rAntler'],
 ];
 
+function mixHex(a, b, k) {
+  const ch = (h, i) => parseInt(h.slice(i, i + 2), 16);
+  let out = '#';
+  for (const i of [1, 3, 5]) {
+    out += Math.round(ch(a, i) + (ch(b, i) - ch(a, i)) * k).toString(16).padStart(2, '0');
+  }
+  return out;
+}
+
 const RADII = [
   0.145, 0.135, 0.135,
   0.055, 0.06, 0.055, 0.06,
@@ -97,6 +106,7 @@ export class Reindeer extends RagdollActor {
     this.smoothSteerX = Math.cos(this.heading);
     this.smoothSteerY = Math.sin(this.heading);
     this.workActionCooldown = rand(0.5, 1.2);
+    this.bellyFlip = 1; // which side of the spine the underside is drawn on (render-only)
 
     this._initSkeleton(BONES, RADII, { a: 0, b: 2, len: 0.54, stiff: 0.14 }, opts);
   }
@@ -190,8 +200,8 @@ export class Reindeer extends RagdollActor {
 
     // Head rises above chest normally, dips into hay when grazing!
     const munchBob = grazing ? Math.sin(t * 7.2 + this.id) * 0.03 * L : 0;
-    const headFwd = (0.13 + this.grazeDip * 0.11) * L;
-    const headZ = cz + (0.21 - this.grazeDip * 0.24) * L + munchBob;
+    const headFwd = (0.10 + this.grazeDip * 0.14) * L;
+    const headZ = cz + (0.22 - this.grazeDip * 0.25) * L + munchBob;
     T[0][0] = cx + fx * headFwd;
     T[0][1] = cy + fy * headFwd;
     T[0][2] = Math.max(fr + 0.10 * L, headZ);
@@ -231,10 +241,10 @@ export class Reindeer extends RagdollActor {
     const blZ = fr + Math.max(0, scared ? Math.cos(ph + Math.PI) : -cs) * lift;
     const brZ = fr + Math.max(0, scared ? Math.cos(ph + Math.PI + 0.45) : cs) * lift;
 
-    placeLeg(3, 4, cx, cy, cz, flFwd, -spread, flZ, -1);
-    placeLeg(5, 6, cx, cy, cz, frFwd, spread, frZ, -1);
-    placeLeg(7, 8, rx, ry, rz, blFwd, -spread, blZ, 1);
-    placeLeg(9, 10, rx, ry, rz, brFwd, spread, brZ, 1);
+    placeLeg(3, 4, cx, cy, cz, flFwd, -spread, flZ, 1);
+    placeLeg(5, 6, cx, cy, cz, frFwd, spread, frZ, 1);
+    placeLeg(7, 8, rx, ry, rz, blFwd, -spread, blZ, -1);
+    placeLeg(9, 10, rx, ry, rz, brFwd, spread, brZ, -1);
   }
 
   scare(srcX, srcY, iso, fx, audio) {
@@ -694,12 +704,36 @@ export class Reindeer extends RagdollActor {
     }
 
     const shade = (hex) => this._shadeBurn(hex, burn);
-    const coatCol = shade(this.palette.coat);
-    const bellyCol = shade(this.palette.belly);
-    const muzzleCol = shade(this.palette.muzzle);
-    const hoofCol = shade(this.palette.hoof);
-    const collarCol = shade(this.palette.collar);
-    const antlerCol = shade('#dfc69c');
+    // Damage flash: briefly brighten the whole coat (fur stays fur — no bare-skin pink!)
+    const flash = this.hurtFlash > 0 ? Math.min(1, this.hurtFlash / 0.22) * 0.36 : 0;
+    const tone = (hex) => shade(flash > 0 ? mixHex(hex, '#ffe6bd', flash) : hex);
+    const pal = this.palette;
+    const coatCol = tone(pal.coat);
+    const coatDeep = tone(mixHex(pal.coat, INK, 0.26));
+    const bellyCol = tone(pal.belly);
+    const muzzleCol = tone(pal.muzzle);
+    const hoofCol = shade(pal.hoof);
+    const collarCol = shade(pal.collar);
+    const antlerCol = shade('#e2caa0');
+    const antlerFarCol = shade('#bfa57c');
+    const creamCol = tone('#f6e8d2');
+    const bellCol = shade('#f4c542');
+    const OUT = 2.7; // visible ink outline thickness
+
+    // Stroke-then-fill so only the outer half of the ink line shows
+    const inkFill = (col, out = OUT) => {
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = INK; ctx.lineWidth = out * 2; ctx.stroke();
+      ctx.fillStyle = col; ctx.fill();
+    };
+    // Tapered round-capped limb segment from a (width wa) to b (width wb)
+    const taperPath = (a, b, wa, wb) => {
+      const ang = Math.atan2(b.sy - a.sy, b.sx - a.sx);
+      ctx.beginPath();
+      ctx.arc(a.sx, a.sy, wa * 0.5, ang + Math.PI * 0.5, ang - Math.PI * 0.5);
+      ctx.arc(b.sx, b.sy, wb * 0.5, ang - Math.PI * 0.5, ang + Math.PI * 0.5);
+      ctx.closePath();
+    };
 
     // Ground shadow directly beneath center of reindeer
     if (overFloor && Math.min(hip.z, chest.z) >= -8) {
@@ -710,90 +744,164 @@ export class Reindeer extends RagdollActor {
       const hgt = clamp(1 - midZ / 320, 0.22, 1);
       ctx.fillStyle = `rgba(38, 20, 12, ${0.30 * hgt})`;
       ctx.beginPath();
-      ctx.ellipse(shadowPos.sx, shadowPos.sy, 34 * s * hgt, 15 * s * hgt, 0, 0, Math.PI * 2);
+      ctx.ellipse(shadowPos.sx, shadowPos.sy, 36 * s * hgt, 15 * s * hgt, 0, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    const drawLegBone = (bone, width, col) => {
-      const a = scr[bone.a], b = scr[bone.b];
-      ctx.save();
-      ctx.lineCap = 'round';
-      ctx.strokeStyle = INK; ctx.lineWidth = width + 5.0;
-      ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke();
-      ctx.strokeStyle = col; ctx.lineWidth = width;
-      ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke();
-      ctx.restore();
-      if (bone.cut) this._drawStump(ctx, scr[bone.a], width * 0.65);
-    };
+    // ---- Torso frame (rump -> chest), belly always on the side the legs are on ----
+    const rSp = scr[S[1].a];
+    const cSp = scr[S[1].b];
+    const bodyAng = Math.atan2(cSp.sy - rSp.sy, cSp.sx - rSp.sx);
+    const bodyLen = Math.hypot(cSp.sx - rSp.sx, cSp.sy - rSp.sy);
+    const axX = Math.cos(bodyAng), axY = Math.sin(bodyAng);
+    {
+      let kx = 0, ky = 0, n = 0;
+      for (const bi of [2, 4, 6, 8]) {
+        if (S[bi].cut) continue;
+        kx += scr[S[bi].b].sx; ky += scr[S[bi].b].sy; n++;
+      }
+      if (n > 0) {
+        const cross = axX * (ky / n - (rSp.sy + cSp.sy) * 0.5) - axY * (kx / n - (rSp.sx + cSp.sx) * 0.5);
+        if (Math.abs(cross) > 5 * s) this.bellyFlip = cross > 0 ? 1 : -1;
+      }
+    }
+    const flip = this.bellyFlip;
+    const bellyX = -axY * flip, bellyY = axX * flip; // screen direction of the underside
 
-    const drawHoof = (shinBone) => {
-      const sp = scr[shinBone.b];
-      ctx.save();
-      ctx.translate(sp.sx, sp.sy);
-      ctx.fillStyle = hoofCol; ctx.strokeStyle = INK; ctx.lineWidth = 2.4;
+    const torsoPath = () => {
+      const len = bodyLen;
       ctx.beginPath();
-      ctx.roundRect(-5.5 * s, -3 * s, 11 * s, 7.5 * s, 3 * s);
-      ctx.fill(); ctx.stroke();
+      ctx.moveTo(-8 * s, -13.5 * s);
+      ctx.bezierCurveTo(len * 0.3, -15 * s, len * 0.7, -12.5 * s, len + 4 * s, -15 * s);       // back -> withers
+      ctx.bezierCurveTo(len + 12 * s, -14.5 * s, len + 16 * s, 3 * s, len + 7 * s, 13 * s);     // proud chest
+      ctx.bezierCurveTo(len + 2 * s, 18 * s, len * 0.6, 16 * s, len * 0.32, 12.5 * s);          // deep brisket -> tuck
+      ctx.bezierCurveTo(len * 0.12, 10.5 * s, -5 * s, 13.5 * s, -10 * s, 9.5 * s);              // flank -> haunch
+      ctx.bezierCurveTo(-17 * s, 4 * s, -16 * s, -12 * s, -8 * s, -13.5 * s);                   // rounded rump
+      ctx.closePath();
+    };
+    const inTorsoFrame = (fn) => {
+      ctx.save();
+      ctx.translate(rSp.sx, rSp.sy);
+      ctx.rotate(bodyAng);
+      ctx.scale(1, flip);
+      fn();
       ctx.restore();
     };
 
-    const legs = [
-      { depth: P[4].x + P[4].y, draw: () => { drawLegBone(S[2], 7.4 * s, coatCol); drawLegBone(S[3], 6.2 * s, coatCol); drawHoof(S[3]); } },
-      { depth: P[6].x + P[6].y, draw: () => { drawLegBone(S[4], 7.4 * s, coatCol); drawLegBone(S[5], 6.2 * s, coatCol); drawHoof(S[5]); } },
-      { depth: P[8].x + P[8].y, draw: () => { drawLegBone(S[6], 8.0 * s, coatCol); drawLegBone(S[7], 6.4 * s, coatCol); drawHoof(S[7]); } },
-      { depth: P[10].x + P[10].y, draw: () => { drawLegBone(S[8], 8.0 * s, coatCol); drawLegBone(S[9], 6.4 * s, coatCol); drawHoof(S[9]); } },
-    ].sort((a, b) => a.depth - b.depth);
+    // ---- Legs: tapered thigh + slim cannon + cloven hoof; far-side legs sit in shadow ----
+    const midDepth = (hip.x + hip.y + chest.x + chest.y) * 0.5;
+    const drawHoof = (shinBone) => {
+      const a = scr[shinBone.a], b = scr[shinBone.b];
+      ctx.save();
+      ctx.translate(b.sx, b.sy);
+      // Planted hooves sit flat on the ground; ragdolled ones follow the shin
+      const tilt = Math.atan2(b.sy - a.sy, b.sx - a.sx) - Math.PI * 0.5;
+      ctx.rotate(this.state === 'rag' ? tilt : clamp(tilt, -0.9, 0.9) * 0.3);
+      ctx.beginPath();
+      ctx.moveTo(-3.0 * s, -2.2 * s);
+      ctx.lineTo(3.0 * s, -2.2 * s);
+      ctx.lineTo(4.5 * s, 3.2 * s);
+      ctx.quadraticCurveTo(4.5 * s, 4.6 * s, 3.0 * s, 4.6 * s);
+      ctx.lineTo(-3.0 * s, 4.6 * s);
+      ctx.quadraticCurveTo(-4.5 * s, 4.6 * s, -4.5 * s, 3.2 * s);
+      ctx.closePath();
+      inkFill(hoofCol, 2.0);
+      ctx.restore();
+    };
+    const makeLeg = (ti, isHind) => {
+      const thigh = S[ti], shin = S[ti + 1];
+      const knee = P[thigh.b];
+      const rel = (knee.x + knee.y) - midDepth;
+      const dark = clamp(0.5 - rel / (0.16 * this.L), 0, 1) * 0.34;
+      const col = tone(mixHex(pal.coat, INK, dark));
+      const wTop = (isHind ? 11.5 : 10) * s;
+      const wKnee = (isHind ? 6.6 : 6.2) * s;
+      const wAnk = 4.6 * s;
+      return {
+        rel,
+        thigh,
+        isHind,
+        draw: () => {
+          taperPath(scr[shin.a], scr[shin.b], wKnee, wAnk); inkFill(col);
+          drawHoof(shin);
+          taperPath(scr[thigh.a], scr[thigh.b], wTop, wKnee); inkFill(col);
+          if (!shin.cut) {
+            // Hide the ink seam across the knee/hock joint
+            const k = scr[thigh.b];
+            ctx.fillStyle = col;
+            ctx.beginPath(); ctx.arc(k.sx, k.sy, wKnee * 0.5 - 0.2, 0, Math.PI * 2); ctx.fill();
+          }
+          if (thigh.cut) this._drawStump(ctx, scr[thigh.a], wTop * 0.42);
+          if (shin.cut) this._drawStump(ctx, scr[shin.a], wKnee * 0.5);
+        },
+      };
+    };
+    const legs = [makeLeg(2, false), makeLeg(4, false), makeLeg(6, true), makeLeg(8, true)]
+      .sort((a, b) => a.rel - b.rel);
 
-    // Draw back two legs behind torso
+    // Far-side pair behind the torso
     legs[0].draw();
     legs[1].draw();
 
-    // Barrel Reindeer Torso (Rump -> Chest) + Fluffy Tail + Sleigh Collar & Bell
-    {
-      const rSp = scr[S[1].a];
-      const cSp = scr[S[1].b];
-      const ang = Math.atan2(cSp.sy - rSp.sy, cSp.sx - rSp.sx);
-      const len = Math.hypot(cSp.sx - rSp.sx, cSp.sy - rSp.sy);
+    // ---- Neck geometry (chest -> head), merged into the torso silhouette ----
+    const nA = scr[S[0].a], nB = scr[S[0].b];
+    const neckLen = Math.hypot(nB.sx - nA.sx, nB.sy - nA.sy) || 1;
+    const nkX = (nB.sx - nA.sx) / neckLen, nkY = (nB.sy - nA.sy) / neckLen;
+    // Throat side = whichever perpendicular leans toward belly + forward
+    let thX = -nkY, thY = nkX;
+    if (thX * (bellyX + axX) + thY * (bellyY + axY) < 0) { thX = -thX; thY = -thY; }
+    const neckW0 = 21 * s, neckW1 = 12.5 * s;
+    const neckPath = () => taperPath(nA, nB, neckW0, neckW1);
 
-      ctx.save();
-      ctx.translate(rSp.sx, rSp.sy);
-      ctx.rotate(ang);
-
-      // Cute fluffy white-tipped deer tail wagging at the rump
-      const tailWag = Math.sin(time * (this.fear > 0 ? 22 : 6) + this.id) * 0.22;
-      ctx.save();
-      ctx.translate(-12 * s, -4 * s);
-      ctx.rotate(tailWag);
-      ctx.fillStyle = coatCol; ctx.strokeStyle = INK; ctx.lineWidth = 2.4;
-      ctx.beginPath(); ctx.ellipse(-5 * s, -3 * s, 8 * s, 5 * s, -0.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = shade('#fff5e6');
-      ctx.beginPath(); ctx.ellipse(-8 * s, -2 * s, 4.5 * s, 3.2 * s, -0.5, 0, Math.PI * 2); ctx.fill();
-      ctx.restore();
-
-      // Main sturdy deer body capsule
-      ctx.fillStyle = this.hurtFlash > 0 ? '#d88c82' : coatCol;
-      ctx.strokeStyle = INK; ctx.lineWidth = 3.0;
+    // Short upturned tail with a cream underside, tucked behind the rump
+    inTorsoFrame(() => {
+      const wag = Math.sin(time * (this.fear > 0 ? 22 : 5) + this.id) * (this.fear > 0 ? 0.3 : 0.16);
+      ctx.translate(-12 * s, -8 * s);
+      ctx.rotate(-0.55 + wag);
       ctx.beginPath();
-      ctx.roundRect(-14 * s, -15 * s, len + 28 * s, 30 * s, 15 * s);
-      ctx.fill(); ctx.stroke();
+      ctx.moveTo(2 * s, -4 * s);
+      ctx.quadraticCurveTo(-8 * s, -6.5 * s, -12.5 * s, -1 * s);
+      ctx.quadraticCurveTo(-8 * s, 5 * s, 2 * s, 4 * s);
+      ctx.closePath();
+      inkFill(coatCol, 2.3);
+      ctx.fillStyle = creamCol;
+      ctx.beginPath(); ctx.ellipse(-6 * s, 1.4 * s, 4.6 * s, 2.1 * s, -0.15, 0, Math.PI * 2); ctx.fill();
+    });
 
-      // Soft lighter belly patch
+    // Pass 1: one continuous ink silhouette for torso + neck
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = INK; ctx.lineWidth = OUT * 2 + 0.6;
+    inTorsoFrame(() => { torsoPath(); ctx.stroke(); });
+    neckPath(); ctx.stroke();
+
+    // Pass 2: torso fill + markings (clipped to the body shape)
+    inTorsoFrame(() => {
+      const len = bodyLen;
+      torsoPath();
+      ctx.fillStyle = coatCol; ctx.fill();
+      ctx.clip();
+
+      // Darker saddle along the back
+      ctx.fillStyle = coatDeep;
+      ctx.globalAlpha *= 0.55;
+      ctx.beginPath(); ctx.ellipse(len * 0.42, -15 * s, len * 0.5 + 9 * s, 6.5 * s, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha /= 0.55;
+
+      // Pale underbelly + cream rump patch
       ctx.fillStyle = bellyCol;
-      ctx.beginPath();
-      ctx.ellipse(len * 0.5, 8.5 * s, Math.max(8, len * 0.44), 6.2 * s, 0, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.beginPath(); ctx.ellipse(len * 0.5, 17.5 * s, len * 0.5 + 10 * s, 7.6 * s, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = creamCol;
+      ctx.beginPath(); ctx.ellipse(-15.5 * s, -2 * s, 5.2 * s, 9 * s, 0.12, 0, Math.PI * 2); ctx.fill();
 
-      // Festive red/green sleigh harness strap across chest
-      ctx.fillStyle = collarCol; ctx.strokeStyle = INK; ctx.lineWidth = 2.2;
+      // Sleigh-harness girth strap behind the shoulder
+      const gx = len - 13.5 * s;
+      ctx.fillStyle = collarCol;
+      ctx.fillRect(gx - 2.6 * s, -20 * s, 5.2 * s, 40 * s);
+      ctx.strokeStyle = INK; ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.roundRect(len - 5 * s, -15 * s, 10 * s, 30 * s, 4 * s);
-      ctx.fill(); ctx.stroke();
-
-      // Golden jingle bells along harness!
-      ctx.fillStyle = shade('#f4c542'); ctx.strokeStyle = INK; ctx.lineWidth = 1.8;
-      for (const by of [-8 * s, 0, 8 * s]) {
-        ctx.beginPath(); ctx.arc(len, by, 3.6 * s, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      }
+      ctx.moveTo(gx - 2.6 * s, -20 * s); ctx.lineTo(gx - 2.6 * s, 20 * s);
+      ctx.moveTo(gx + 2.6 * s, -20 * s); ctx.lineTo(gx + 2.6 * s, 20 * s);
+      ctx.stroke();
 
       // Gore splatters on body
       ctx.fillStyle = 'rgba(185, 14, 20, 0.82)';
@@ -803,134 +911,239 @@ export class Reindeer extends RagdollActor {
         ctx.arc(len * (0.5 + g.u * 0.38), g.v * 9 * s, g.r * 5.2 * s, 0, Math.PI * 2);
         ctx.fill();
       }
-      ctx.restore();
+    });
+    if (S[1].cut) this._drawStump(ctx, scr[S[1].a], 7.2 * s);
 
-      if (S[1].cut) this._drawStump(ctx, scr[S[1].a], 7.2 * s);
+    // Neck fill + shaggy pale throat ruff
+    ctx.save();
+    neckPath();
+    ctx.fillStyle = coatCol; ctx.fill();
+    ctx.clip();
+    taperPath(
+      { sx: nA.sx + thX * 8.5 * s, sy: nA.sy + thY * 8.5 * s },
+      { sx: nB.sx + thX * 5.5 * s, sy: nB.sy + thY * 5.5 * s },
+      11 * s, 6 * s
+    );
+    ctx.fillStyle = bellyCol; ctx.fill();
+    ctx.restore();
+    if (S[0].cut) this._drawStump(ctx, nA, 7 * s);
+
+    // Near-side pair in front of the torso, blended in with a shoulder / haunch muscle
+    for (const leg of [legs[2], legs[3]]) {
+      leg.draw();
+      if (leg.thigh.cut || (leg.isHind && S[1].cut)) continue;
+      const j = scr[leg.thigh.a];
+      ctx.fillStyle = coatCol;
+      ctx.beginPath();
+      ctx.ellipse(j.sx, j.sy + 1 * s, (leg.isHind ? 9.5 : 8.6) * s, (leg.isHind ? 9.5 : 8.8) * s, 0, 0, Math.PI * 2);
+      ctx.fill();
     }
-
-    // Draw front two legs in front of torso
-    legs[2].draw();
-    legs[3].draw();
-
-    // Neck connecting Chest -> Head
-    drawLegBone(S[0], 13 * s, coatCol);
 
     for (const st of this.stumps) this._drawStump(ctx, scr[st.pi], 5.8 * s);
 
-    // Tearable Branched Antlers (Bones 10 & 11)!
-    const drawAntler = (bone, sideSign) => {
-      const a = scr[bone.a], b = scr[bone.b];
-      const dx = b.sx - a.sx, dy = b.sy - a.sy;
-      const mx = a.sx + dx * 0.52, my = a.sy + dy * 0.52;
-      const perpX = -dy * 0.34 * sideSign;
-      const perpY = dx * 0.34 * sideSign;
+    // Jingle-bell collar around the base of the neck
+    {
+      const t = 0.30;
+      const w = (neckW0 + (neckW1 - neckW0) * t) * 0.5 + 0.6 * s;
+      const px = nA.sx + nkX * neckLen * t, py = nA.sy + nkY * neckLen * t;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(px - thX * w, py - thY * w); ctx.lineTo(px + thX * w, py + thY * w);
+      ctx.strokeStyle = INK; ctx.lineWidth = 7.6 * s; ctx.stroke();
+      ctx.strokeStyle = collarCol; ctx.lineWidth = 4.2 * s; ctx.stroke();
+      const bx = px + thX * (w + 2.2 * s), by = py + thY * (w + 2.2 * s) + 1.5 * s;
+      ctx.beginPath(); ctx.arc(bx, by, 3.9 * s, 0, Math.PI * 2);
+      inkFill(bellCol, 1.9);
+      ctx.fillStyle = INK;
+      ctx.beginPath(); ctx.arc(bx, by + 1.2 * s, 1.1 * s, 0, Math.PI * 2); ctx.fill();
+    }
 
+    // ---- Head orientation ----
+    const hp = scr[0];
+    const neckAng = Math.atan2(hp.sy - nA.sy, hp.sx - nA.sx);
+    const isRag = this.state === 'rag';
+    const faceDir = isRag ? (hp.sx >= nA.sx ? 1 : -1) : this.dir;
+    const headRot = isRag
+      ? neckAng + Math.PI * 0.5
+      : clamp(neckAng + Math.PI * 0.5, -1.2, 1.2) * 0.3 + faceDir * this.grazeDip * 0.55;
+    // Muzzle foreshortens as the deer turns toward / away from the camera
+    const turn = isRag ? 1 : clamp(Math.abs(Math.cos(this.heading) - Math.sin(this.heading)) / 1.1, 0, 1);
+    const m = 0.62 + 0.38 * turn;
+
+    // Tearable branched antlers: curved main beam, brow tine + two crown tines
+    const drawAntler = (bone, sideSign, col, browTine) => {
+      const a = scr[bone.a], b = scr[bone.b];
+      const dx = (b.sx - a.sx) * 1.28, dy = (b.sy - a.sy) * 1.28;
+      const dl = Math.hypot(dx, dy) || 1;
+      const px = -dy * 0.30 * sideSign, py = dx * 0.30 * sideSign;
+      const cx = a.sx + dx * 0.58 + px, cy = a.sy + dy * 0.58 + py;
+      const ex = a.sx + dx, ey = a.sy + dy;
+      const q = (t) => {
+        const u = 1 - t;
+        return [u * u * a.sx + 2 * u * t * cx + t * t * ex, u * u * a.sy + 2 * u * t * cy + t * t * ey];
+      };
+      const [t1x, t1y] = q(0.46);
+      const [t2x, t2y] = q(0.74);
+      const [t0x, t0y] = q(0.2);
       ctx.save();
       ctx.lineCap = 'round'; ctx.lineJoin = 'round';
       const trace = () => {
         ctx.beginPath();
         ctx.moveTo(a.sx, a.sy);
-        ctx.quadraticCurveTo(mx + perpX * 0.3, my + perpY * 0.3, b.sx, b.sy);
-        // Inner tine
-        ctx.moveTo(mx, my);
-        ctx.lineTo(mx + dx * 0.28 - perpX * 0.65, my + dy * 0.28 - perpY * 0.65);
-        // Outer tine
-        ctx.moveTo(a.sx + dx * 0.68, a.sy + dy * 0.68);
-        ctx.lineTo(b.sx + perpX * 0.65, b.sy + perpY * 0.45);
+        ctx.quadraticCurveTo(cx, cy, ex, ey);
+        ctx.moveTo(t1x, t1y);
+        ctx.lineTo(t1x + dx * 0.30 - px * 1.0, t1y + dy * 0.30 - py * 1.0);
+        ctx.moveTo(t2x, t2y);
+        ctx.lineTo(t2x + dx * 0.24 - px * 0.9, t2y + dy * 0.24 - py * 0.9);
+        if (!browTine) return;
+        ctx.moveTo(t0x, t0y);
+        ctx.quadraticCurveTo(t0x + faceDir * dl * 0.2, t0y + dl * 0.04, t0x + faceDir * dl * 0.36, t0y - dl * 0.1);
       };
-      ctx.strokeStyle = INK; ctx.lineWidth = 7.4 * s; trace(); ctx.stroke();
-      ctx.strokeStyle = antlerCol; ctx.lineWidth = 3.8 * s; trace(); ctx.stroke();
+      ctx.strokeStyle = INK; ctx.lineWidth = 7.6 * s; trace(); ctx.stroke();
+      ctx.strokeStyle = col; ctx.lineWidth = 3.6 * s; trace(); ctx.stroke();
       ctx.restore();
-      if (bone.cut) this._drawStump(ctx, scr[bone.a], 4.5 * s);
+      if (bone.cut) this._drawStump(ctx, a, 4.5 * s);
     };
-    drawAntler(S[10], -1);
-    drawAntler(S[11], 1);
-
-    // Head, floppy deer ears, expressive eyes & snout (with glowing Rudolph nose!)
-    const hp = scr[0];
-    const nk = scr[S[0].a];
-    const headAng = clamp(Math.atan2(hp.sy - nk.sy, hp.sx - nk.sx) + Math.PI * 0.5, -1.2, 1.2);
-    const faceDir = this.state === 'rag' ? (hp.sx >= nk.sx ? 1 : -1) : this.dir;
-
-    ctx.save();
-    ctx.translate(hp.sx, hp.sy);
-    ctx.rotate(this.state === 'rag' ? Math.atan2(hp.sy - nk.sy, hp.sx - nk.sx) + Math.PI * 0.5 : headAng * 0.35);
-
-    // Cute leaf-shaped reindeer ears
-    ctx.fillStyle = coatCol; ctx.strokeStyle = INK; ctx.lineWidth = 2.4;
-    for (const d of [-1, 1]) {
-      ctx.save();
-      ctx.translate(d * 10.5 * s, -7.5 * s);
-      ctx.rotate(d * 0.55);
-      ctx.beginPath(); ctx.ellipse(d * 4 * s, 0, 7.5 * s, 4.0 * s, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = shade('#e8b498');
-      ctx.beginPath(); ctx.ellipse(d * 4 * s, 0, 4.2 * s, 2.0 * s, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.restore();
+    const lNear = (P[S[10].b].x + P[S[10].b].y) >= (P[S[11].b].x + P[S[11].b].y);
+    if (lNear) {
+      drawAntler(S[11], 1, antlerFarCol, false);
+      drawAntler(S[10], -1, antlerCol, true);
+    } else {
+      drawAntler(S[10], -1, antlerFarCol, false);
+      drawAntler(S[11], 1, antlerCol, true);
     }
 
-    // Main round skull
-    ctx.fillStyle = this.hurtFlash > 0 ? '#e59c94' : coatCol;
-    ctx.strokeStyle = INK; ctx.lineWidth = 2.8;
-    ctx.beginPath(); ctx.ellipse(0, -1 * s, 13.5 * s, 11.5 * s, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // ---- Head: side-profile deer skull with tapered muzzle, swept-back ears & big eye ----
+    const isScared = this.held > 0 || this.fear > 0 || this.state === 'panic' || this.hasImpaledPoint || this.onFire;
+    ctx.save();
+    ctx.translate(hp.sx, hp.sy);
+    ctx.rotate(headRot);
+    ctx.scale(faceDir, 1);
 
-    // Lighter muzzle snout projecting in facing direction
-    const snoutX = faceDir * 9.5 * s;
-    const snoutY = 3.5 * s;
+    const earFlick = this.alive ? Math.sin(time * 2.3 + this.id * 1.7) * 0.07 : 0;
+    const earBack = !this.alive ? 0.75 : isScared ? 0.5 : 0;
+    const drawEar = (ex, ey, rot, col, inner) => {
+      ctx.save();
+      ctx.translate(ex * s, ey * s);
+      ctx.rotate(rot);
+      ctx.beginPath();
+      ctx.moveTo(-3.6 * s, 1 * s);
+      ctx.quadraticCurveTo(-7.4 * s, -8 * s, 0, -15 * s);
+      ctx.quadraticCurveTo(7.4 * s, -8 * s, 3.6 * s, 1 * s);
+      ctx.closePath();
+      inkFill(col, 2.3);
+      if (inner) {
+        ctx.fillStyle = inner;
+        ctx.beginPath();
+        ctx.moveTo(-1.6 * s, -1 * s);
+        ctx.quadraticCurveTo(-3.8 * s, -7.5 * s, 0, -11.5 * s);
+        ctx.quadraticCurveTo(3.8 * s, -7.5 * s, 1.6 * s, -1 * s);
+        ctx.closePath(); ctx.fill();
+      }
+      ctx.restore();
+    };
+
+    // Far ear peeks out behind the skull
+    drawEar(-2.5, -8, -0.42 - earBack - earFlick, coatDeep, null);
+
+    const headPath = () => {
+      ctx.beginPath();
+      ctx.moveTo(-11 * s, -1 * s);
+      ctx.bezierCurveTo(-11 * s, -9.5 * s, -4 * s, -12 * s, 2 * s, -11.5 * s);                                   // crown
+      ctx.bezierCurveTo(7 * s, -11 * s, 9 * s, -6.5 * s, (9 + 5 * m) * s, -4 * s);                                // forehead -> bridge
+      ctx.bezierCurveTo((9 + 9 * m) * s, -2.6 * s, (12 + 10 * m) * s, -2.4 * s, (12.5 + 10 * m) * s, 2 * s);       // down to nose tip
+      ctx.bezierCurveTo((13 + 10 * m) * s, 6.5 * s, (10 + 9 * m) * s, 9.4 * s, (7 + 7 * m) * s, 9.4 * s);          // lips
+      ctx.bezierCurveTo((5 + 3 * m) * s, 9.6 * s, 4 * s, 10.2 * s, 0, 10.6 * s);                                  // jaw
+      ctx.bezierCurveTo(-6 * s, 11.4 * s, -11 * s, 7 * s, -11 * s, -1 * s);                                       // cheek
+      ctx.closePath();
+    };
+    headPath();
+    inkFill(coatCol);
+
+    ctx.save();
+    headPath();
+    ctx.clip();
+    // Pale muzzle + soft jaw
     ctx.fillStyle = muzzleCol;
-    ctx.beginPath(); ctx.ellipse(snoutX, snoutY, 9.5 * s, 7.2 * s, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-
+    ctx.beginPath(); ctx.ellipse((12 + 8.5 * m) * s, 5.5 * s, (7 + 3.5 * m) * s, 7.6 * s, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(2 * s, 12.5 * s, 11 * s, 4.2 * s, 0, 0, Math.PI * 2); ctx.fill();
     // Local gore smudges on face
     ctx.fillStyle = 'rgba(195, 16, 22, 0.78)';
     for (const g of this.gore) {
       if (g.part !== 'head') continue;
-      ctx.beginPath(); ctx.arc(g.u * 7 * s, g.v * 6 * s, g.r * 3.8 * s, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc((2 + g.u * 8) * s, g.v * 6 * s, g.r * 3.8 * s, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+
+    // Near ear on top
+    drawEar(-7, -6.5, -0.95 - earBack + earFlick, coatCol, shade('#e7a58f'));
+
+    // Mouth
+    const mouthX = (6.5 + 7 * m) * s;
+    if (!this.alive) {
+      // Lolling pink tongue
+      ctx.beginPath(); ctx.ellipse(mouthX - 1 * s, 10.8 * s, 2.6 * s, 4.4 * s, -0.2, 0, Math.PI * 2);
+      inkFill('#ff6b81', 1.7);
+    } else if (isScared) {
+      ctx.beginPath(); ctx.ellipse(mouthX - 1.5 * s, 7.4 * s, 3.2 * s, 2.3 * s, 0.15, 0, Math.PI * 2);
+      inkFill('#7a1c22', 1.6);
+    } else {
+      ctx.strokeStyle = INK; ctx.lineWidth = 1.7; ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo((9.5 + 9 * m) * s, 6.6 * s);
+      ctx.quadraticCurveTo((6 + 7 * m) * s, 7.6 * s, (3.5 + 5 * m) * s, 5.6 * s);
+      ctx.stroke();
     }
 
     // Shiny dark nose OR Glowing Red Rudolph Nose!
-    const noseX = snoutX + faceDir * 6.5 * s;
-    const noseY = snoutY - 1.5 * s;
+    const noseX = (11.6 + 10 * m) * s;
+    const noseY = 0.6 * s;
+    const noseR = this.isRudolph ? 4.7 * s : 3.7 * s;
     if (this.isRudolph && this.alive) {
       const glow = 0.75 + 0.25 * Math.sin(time * 7 + this.id);
-      const rg = ctx.createRadialGradient(noseX, noseY, 2, noseX, noseY, 17 * s);
+      const rg = ctx.createRadialGradient(noseX, noseY, 2, noseX, noseY, 18 * s);
       rg.addColorStop(0, `rgba(255, 55, 45, ${0.72 * glow})`);
       rg.addColorStop(1, 'rgba(255, 55, 45, 0)');
       ctx.fillStyle = rg;
-      ctx.beginPath(); ctx.arc(noseX, noseY, 17 * s, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(noseX, noseY, 18 * s, 0, Math.PI * 2); ctx.fill();
     }
-    ctx.fillStyle = this.isRudolph ? (this.alive ? '#ff2a24' : '#8a1b18') : shade(this.palette.nose);
-    ctx.strokeStyle = INK; ctx.lineWidth = 2.2;
-    ctx.beginPath(); ctx.ellipse(noseX, noseY, 4.8 * s, 3.8 * s, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
-    ctx.beginPath(); ctx.arc(noseX - 1.2 * s, noseY - 1.2 * s, 1.4 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(noseX, noseY, noseR, noseR * 0.84, 0, 0, Math.PI * 2);
+    inkFill(this.isRudolph ? (this.alive ? '#ff2a24' : '#8a1b18') : shade(pal.nose), 2.0);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
+    ctx.beginPath(); ctx.arc(noseX - 1.1 * s, noseY - 1.2 * s, noseR * 0.3, 0, Math.PI * 2); ctx.fill();
 
-    // Expressive eyes!
-    const eyeX = faceDir * 4.5 * s;
-    const eyeY = -3.8 * s;
-    const isScared = this.held > 0 || this.fear > 0 || this.state === 'panic' || this.hasImpaledPoint || this.onFire;
+    // Expressive eye!
+    const eyeX = 3.6 * s;
+    const eyeY = -3.4 * s;
     if (!this.alive) {
       ctx.strokeStyle = burn > 0.5 ? '#f5efe6' : INK; ctx.lineWidth = 2.3; ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(eyeX - 3 * s, eyeY - 3 * s); ctx.lineTo(eyeX + 3 * s, eyeY + 3 * s);
       ctx.moveTo(eyeX + 3 * s, eyeY - 3 * s); ctx.lineTo(eyeX - 3 * s, eyeY + 3 * s);
       ctx.stroke();
-      // Lolling pink tongue
-      ctx.fillStyle = '#ff6b81'; ctx.strokeStyle = INK; ctx.lineWidth = 1.7;
-      ctx.beginPath(); ctx.ellipse(snoutX + faceDir * 1 * s, snoutY + 7.5 * s, 3 * s, 4.5 * s, faceDir * 0.25, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     } else if (isScared) {
-      ctx.fillStyle = '#ffffff'; ctx.strokeStyle = INK; ctx.lineWidth = 2.0;
-      ctx.beginPath(); ctx.arc(eyeX, eyeY, 4.6 * s, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.arc(eyeX, eyeY, 4.7 * s, 0, Math.PI * 2);
+      inkFill('#ffffff', 1.9);
       ctx.fillStyle = INK;
       ctx.beginPath(); ctx.arc(eyeX + Math.sin(time * 40 + this.id) * 1.1, eyeY, 1.7 * s, 0, Math.PI * 2); ctx.fill();
-    } else if (this.dizzyTimer > 0 || this.state === 'rag') {
-      ctx.strokeStyle = INK; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
+    } else if (this.dizzyTimer > 0 || isRag) {
+      ctx.strokeStyle = INK; ctx.lineWidth = 2.2; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
       ctx.beginPath();
       ctx.moveTo(eyeX - 2.6 * s, eyeY - 2.6 * s); ctx.lineTo(eyeX + 2.2 * s, eyeY); ctx.lineTo(eyeX - 2.6 * s, eyeY + 2.6 * s);
       ctx.stroke();
     } else {
-      ctx.fillStyle = INK;
-      ctx.beginPath(); ctx.arc(eyeX, eyeY, 2.9 * s, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath(); ctx.arc(eyeX - 0.9 * s, eyeY - 1.0 * s, 1.1 * s, 0, Math.PI * 2); ctx.fill();
+      const blink = (time * 0.31 + this.id * 0.37) % 1 < 0.035;
+      if (blink) {
+        ctx.strokeStyle = INK; ctx.lineWidth = 2.1; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(eyeX - 2.8 * s, eyeY + 0.4 * s); ctx.quadraticCurveTo(eyeX, eyeY + 2 * s, eyeX + 2.8 * s, eyeY + 0.4 * s); ctx.stroke();
+      } else {
+        // Big glossy doe eye
+        ctx.fillStyle = INK;
+        ctx.beginPath(); ctx.ellipse(eyeX, eyeY, 2.9 * s, 3.5 * s, 0.12, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.arc(eyeX + 0.9 * s, eyeY - 1.3 * s, 1.15 * s, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(eyeX - 0.9 * s, eyeY + 1.2 * s, 0.55 * s, 0, Math.PI * 2); ctx.fill();
+      }
     }
 
     ctx.restore();
