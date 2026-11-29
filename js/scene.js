@@ -1,0 +1,1381 @@
+// Cozy storybook 2D Top-Down Isometric Santa's Workshop diorama:
+// Cutaway timber room, snowy isometric windows, roaring stone fireplace,
+// spinning circular sawbench, sharpened candy-cane spikes, Christmas tree,
+// arched elf chute door, hanging swinging countdown sign, and incident counter plaque.
+
+import { getChristmasCountdown, pad2 } from './countdown.js';
+import { isoToScreen } from './physics.js';
+
+const INK = '#2a1710';
+
+export class WorkshopScene {
+  constructor() {
+    this.snowflakes = [];
+    for (let i = 0; i < 42; i++) {
+      this.snowflakes.push({
+        u: Math.random(),
+        v: Math.random(),
+        r: 1.4 + Math.random() * 2.2,
+        speed: 18 + Math.random() * 24,
+        drift: Math.random() * Math.PI * 2,
+      });
+    }
+
+    this.bgStars = [];
+    for (let i = 0; i < 38; i++) {
+      this.bgStars.push({
+        u: Math.random(),
+        v: Math.random(),
+        r: 1.0 + Math.random() * 1.8,
+        phase: Math.random() * Math.PI * 2,
+      });
+    }
+
+    this.sawAngle = 0;
+    this.doorOpen = 0;
+
+    // Hidden-until-first-kill swinging incident counter plaque
+    this.casualties = 0;
+    this.plaqueDrop = 0;
+    this.plaqueVel = 0;
+    this.plaqueTilt = 0;
+    this.plaqueTiltVel = 0;
+
+    this.paperPattern = null;
+  }
+
+  triggerDoor() {
+    this.doorOpen = 1.0;
+  }
+
+  addCasualty(audio) {
+    const first = this.casualties === 0;
+    this.casualties++;
+    this.plaqueTiltVel += first ? 5.5 : 3.2;
+    if (first && audio) {
+      audio.playBell();
+    }
+  }
+
+  resetCasualties() {
+    this.casualties = 0;
+    this.plaqueDrop = 0;
+    this.plaqueVel = 0;
+    this.plaqueTilt = 0;
+    this.plaqueTiltVel = 0;
+  }
+
+  getLayout(worldW, worldH) {
+    const cx = worldW * 0.5;
+    const isCompact = worldW < 820;
+
+    // Isometric room dimensions (in true 3D room units!)
+    const roomW = 520;
+    const roomD = 520;
+    const wallH = 212;
+    const roomH = 420;
+
+    let isoX, isoY, originY, signRestY, signW, signH;
+    if (isCompact) {
+      // Portrait phone: center the isometric diorama & swinging sign cleanly with balanced framing
+      isoX = (worldW - 44) / (roomW + roomD);
+      isoY = isoX * 0.62;
+      const floorSpanY = (roomW + roomD) * isoY;
+      const availTop = 210;
+      const availBot = worldH - 126;
+      const dioramaH = wallH + floorSpanY;
+      const extraSpace = Math.max(0, (availBot - availTop) - dioramaH);
+      originY = availTop + wallH + extraSpace * 0.45;
+      signW = 432;
+      signH = 144;
+      signRestY = Math.max(110, (originY - wallH) * 0.56);
+    } else {
+      // Desktop & landscape: spacious isometric workshop diamond with clear air below the swinging sign!
+      isoX = Math.min(0.92, (worldW - 140) / (roomW + roomD));
+      isoY = Math.min(0.41, (worldH - 275) / (roomW + roomD));
+      const floorSpanY = (roomW + roomD) * isoY;
+      const floorBottomY = worldH - 54;
+      originY = floorBottomY - floorSpanY;
+      signW = 436;
+      signH = 144;
+      signRestY = 88;
+    }
+
+    const iso = {
+      originX: cx,
+      originY,
+      isoX,
+      isoY,
+      roomW,
+      roomD,
+      wallH,
+      roomH,
+    };
+
+    // Cozy Christmas Tree in the back corner
+    const tree = { x: 58, y: 58, r: 34 };
+
+    // HAZARD 1: Roaring Isometric Stone Fireplace along Back-Left wall (x = 0)
+    const fireplace = {
+      x0: 0,
+      x1: 72,
+      y0: 180,
+      y1: 336,
+      h: 138,
+      fireX0: 0,
+      fireX1: 86,
+      fireY0: 198,
+      fireY1: 316,
+      fireZ0: 0,
+      fireZ1: 94,
+      centerX: 42,
+      centerY: 258,
+      centerZ: 42,
+    };
+
+    // HAZARD 3: Festive Candy-Cane Spike Planter ("POINTY!") near front-left
+    // Spikes fanned across screen-X (varying x - y) so all 3 gleam side-by-side!
+    const spikeBox = {
+      x0: 56,
+      x1: 152,
+      y0: 382,
+      y1: 462,
+      topZ: 28,
+    };
+    const spikes = [
+      { x: 74, y: 440, baseZ: 26, tipZ: 88 },
+      { x: 104, y: 422, baseZ: 26, tipZ: 102 },
+      { x: 134, y: 404, baseZ: 26, tipZ: 88 },
+    ];
+
+    // North Pole Arched "ELVES" Chute Door on Back-Right wall (y = 0)
+    const door = {
+      x0: 132,
+      x1: 214,
+      y: 0,
+      h: 96,
+      spawnX: 173,
+      spawnY: 36,
+    };
+
+    // HAZARD 2: Carpenter's Workbench + Spinning Circular "TOY SAW" on Back-Right wall
+    const workbench = {
+      x0: 274,
+      x1: 472,
+      y0: 18,
+      y1: 126,
+      topZ: 68,
+    };
+
+    const sawblade = {
+      x: 344,
+      y: 74,
+      z: 68,
+      r: 34,
+    };
+
+    // Safe central floor region for walking elves (avoids hazards until grabbed/bowled!)
+    const walkBounds = {
+      minX: 118,
+      maxX: roomW - 58,
+      minY: 148,
+      maxY: roomD - 58,
+    };
+
+    return {
+      isCompact,
+      worldW,
+      worldH,
+      cx,
+      ceilingY: 0,
+      iso,
+      tree,
+      fireplace,
+      spikeBox,
+      spikes,
+      door,
+      workbench,
+      sawblade,
+      walkBounds,
+      signRestX: cx,
+      signRestY,
+      signW,
+      signH,
+    };
+  }
+
+  update(dt) {
+    this.sawAngle += dt * 21;
+    if (this.doorOpen > 0) {
+      this.doorOpen = Math.max(0, this.doorOpen - dt * 1.4);
+    }
+
+    for (const s of this.snowflakes) {
+      s.v += (s.speed * dt) / 140;
+      if (s.v > 1.05) {
+        s.v = -0.05;
+        s.u = Math.random();
+      }
+    }
+
+    if (this.casualties > 0) {
+      const target = 1;
+      const acc = (target - this.plaqueDrop) * 140 - this.plaqueVel * 11;
+      this.plaqueVel += acc * dt;
+      this.plaqueDrop += this.plaqueVel * dt;
+
+      const tAcc = -this.plaqueTilt * 85 - this.plaqueTiltVel * 6.5;
+      this.plaqueTiltVel += tAcc * dt;
+      this.plaqueTilt += this.plaqueTiltVel * dt;
+    }
+  }
+
+  _ensurePaperPattern(ctx) {
+    if (this.paperPattern) return this.paperPattern;
+    const c = document.createElement('canvas');
+    c.width = 96;
+    c.height = 96;
+    const g = c.getContext('2d');
+    g.clearRect(0, 0, 96, 96);
+    for (let i = 0; i < 200; i++) {
+      g.fillStyle = Math.random() < 0.5 ? 'rgba(60, 32, 16, 0.028)' : 'rgba(255, 245, 220, 0.032)';
+      g.fillRect(Math.random() * 96, Math.random() * 96, 2, 2);
+    }
+    this.paperPattern = ctx.createPattern(c, 'repeat');
+    return this.paperPattern;
+  }
+
+  // Helper: project (x,y,z) and draw a filled + stroked polygon
+  _poly(ctx, iso, pts, fill, stroke = INK, lw = 2.6) {
+    ctx.beginPath();
+    for (let i = 0; i < pts.length; i++) {
+      const p = isoToScreen(iso, pts[i][0], pts[i][1], pts[i][2] || 0);
+      if (i === 0) ctx.moveTo(p.sx, p.sy);
+      else ctx.lineTo(p.sx, p.sy);
+    }
+    ctx.closePath();
+    if (fill) {
+      ctx.fillStyle = fill;
+      ctx.fill();
+    }
+    if (stroke && lw > 0) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = lw;
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+    }
+  }
+
+  // Helper: draw a 3-visible-face isometric box
+  _isoBox(ctx, iso, x0, y0, z0, x1, y1, z1, colors, lw = 2.6) {
+    // Front-left face (y = y1)
+    this._poly(ctx, iso, [
+      [x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1],
+    ], colors.left, INK, lw);
+    // Front-right face (x = x1)
+    this._poly(ctx, iso, [
+      [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1],
+    ], colors.right, INK, lw);
+    // Top face (z = z1)
+    this._poly(ctx, iso, [
+      [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1],
+    ], colors.top, INK, lw);
+  }
+
+  // Layer 1: Starry backdrop + Isometric cutaway room shell, floor, rug, back walls, windows, door, fairy lights
+  renderRoomShell(ctx, layout, time) {
+    const { worldW, worldH, iso, fireplace, door, workbench } = layout;
+    const { roomW, roomD, wallH } = iso;
+
+    // 1. Cozy snowy midnight North Pole diorama backdrop
+    const bgGrad = ctx.createRadialGradient(
+      iso.originX,
+      iso.originY + (roomW + roomD) * iso.isoY * 0.45,
+      80,
+      iso.originX,
+      worldH * 0.5,
+      Math.max(worldW, worldH) * 0.78
+    );
+    bgGrad.addColorStop(0, '#3a2219');
+    bgGrad.addColorStop(0.55, '#251926');
+    bgGrad.addColorStop(1, '#141528');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, worldW, worldH);
+
+    // Twinkling background stars around the floating diorama
+    ctx.fillStyle = '#fff5c0';
+    for (const st of this.bgStars) {
+      const tw = 0.35 + 0.55 * (0.5 + 0.5 * Math.sin(time * 2.4 + st.phase));
+      ctx.globalAlpha = tw;
+      ctx.beginPath();
+      ctx.arc(st.u * worldW, st.v * worldH, st.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Soft floating drop shadow under the isometric diorama slab
+    ctx.save();
+    ctx.fillStyle = 'rgba(8, 5, 12, 0.45)';
+    this._poly(ctx, iso, [
+      [0, 0, -34], [roomW, 0, -34], [roomW, roomD, -34], [0, roomD, -34],
+    ], 'rgba(8, 5, 12, 0.45)', null, 0);
+    ctx.restore();
+
+    // 2. Cutaway Wooden Floor Slab thickness (z = -22..0)
+    const slabD = 22;
+    this._poly(ctx, iso, [
+      [0, roomD, 0], [roomW, roomD, 0], [roomW, roomD, -slabD], [0, roomD, -slabD],
+    ], '#6e3d1e', INK, 3);
+    this._poly(ctx, iso, [
+      [roomW, 0, 0], [roomW, roomD, 0], [roomW, roomD, -slabD], [roomW, 0, -slabD],
+    ], '#542d15', INK, 3);
+
+    // 3. Isometric Back Walls (Back-Left: x = 0, Back-Right: y = 0) with wall thickness!
+    const wallT = 16;
+
+    // Back-Left Wall face (x = 0)
+    const blTop = isoToScreen(iso, 0, 0, wallH);
+    const blBot = isoToScreen(iso, 0, roomD, 0);
+    const blGrad = ctx.createLinearGradient(blTop.sx, blTop.sy, blBot.sx, blBot.sy);
+    blGrad.addColorStop(0, '#c2844d');
+    blGrad.addColorStop(0.55, '#d8a46c');
+    blGrad.addColorStop(1, '#ba7c47');
+    this._poly(ctx, iso, [
+      [0, 0, 0], [0, roomD, 0], [0, roomD, wallH], [0, 0, wallH],
+    ], blGrad, INK, 3);
+
+    // Back-Right Wall face (y = 0) — slightly warmer/brighter lit!
+    const brGrad = ctx.createLinearGradient(blTop.sx, blTop.sy, isoToScreen(iso, roomW, 0, 0).sx, isoToScreen(iso, roomW, 0, 0).sy);
+    brGrad.addColorStop(0, '#d2955c');
+    brGrad.addColorStop(0.55, '#e5b57e');
+    brGrad.addColorStop(1, '#c98c53');
+    this._poly(ctx, iso, [
+      [0, 0, 0], [roomW, 0, 0], [roomW, 0, wallH], [0, 0, wallH],
+    ], brGrad, INK, 3);
+
+    // Vertical timber plank seams on both back walls
+    ctx.strokeStyle = 'rgba(72, 38, 18, 0.28)';
+    ctx.lineWidth = 2;
+    for (let y = 52; y < roomD; y += 52) {
+      const a = isoToScreen(iso, 0, y, 0);
+      const b = isoToScreen(iso, 0, y, wallH);
+      ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke();
+    }
+    for (let x = 52; x < roomW; x += 52) {
+      const a = isoToScreen(iso, x, 0, 0);
+      const b = isoToScreen(iso, x, 0, wallH);
+      ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke();
+    }
+
+    // Cozy wainscoting lower panels along both back walls
+    const wainH = 74;
+    this._poly(ctx, iso, [[0, 0, 0], [0, roomD, 0], [0, roomD, wainH], [0, 0, wainH]], '#9d5f32', INK, 2);
+    this._poly(ctx, iso, [[0, 0, 0], [roomW, 0, 0], [roomW, 0, wainH], [0, 0, wainH]], '#ac6b3a', INK, 2);
+    // Wainscot trim rails
+    this._poly(ctx, iso, [[0, 0, wainH], [0, roomD, wainH], [0, roomD, wainH + 8], [0, 0, wainH + 8]], '#7f4621', INK, 2);
+    this._poly(ctx, iso, [[0, 0, wainH], [roomW, 0, wainH], [roomW, 0, wainH + 8], [0, 0, wainH + 8]], '#8d4f26', INK, 2);
+
+    // Wall outer cutaway edges & top timber caps!
+    // Back-Left top cap
+    this._poly(ctx, iso, [
+      [-wallT, -wallT, wallH], [0, 0, wallH], [0, roomD, wallH], [-wallT, roomD, wallH],
+    ], '#7c431f', INK, 2.8);
+    // Back-Right top cap
+    this._poly(ctx, iso, [
+      [-wallT, -wallT, wallH], [roomW, -wallT, wallH], [roomW, 0, wallH], [0, 0, wallH],
+    ], '#8b4e27', INK, 2.8);
+    // Left wall end thickness
+    this._poly(ctx, iso, [
+      [-wallT, roomD, 0], [0, roomD, 0], [0, roomD, wallH], [-wallT, roomD, wallH],
+    ], '#633519', INK, 2.8);
+    // Right wall end thickness
+    this._poly(ctx, iso, [
+      [roomW, -wallT, 0], [roomW, 0, 0], [roomW, 0, wallH], [roomW, -wallT, wallH],
+    ], '#5b3016', INK, 2.8);
+
+    // 4. Isometric Timber Floorboards (z = 0)
+    const fTop = isoToScreen(iso, 0, 0, 0);
+    const fBot = isoToScreen(iso, roomW, roomD, 0);
+    const floorGrad = ctx.createLinearGradient(fTop.sx, fTop.sy, fBot.sx, fBot.sy);
+    floorGrad.addColorStop(0, '#a66838');
+    floorGrad.addColorStop(0.5, '#995c2f');
+    floorGrad.addColorStop(1, '#844b23');
+    this._poly(ctx, iso, [
+      [0, 0, 0], [roomW, 0, 0], [roomW, roomD, 0], [0, roomD, 0],
+    ], floorGrad, INK, 3);
+
+    // Isometric floorboard planks (clipped to floor diamond)
+    ctx.save();
+    ctx.beginPath();
+    for (const [fx, fy] of [[0, 0], [roomW, 0], [roomW, roomD], [0, roomD]]) {
+      const pt = isoToScreen(iso, fx, fy, 0);
+      if (fx === 0 && fy === 0) ctx.moveTo(pt.sx, pt.sy);
+      else ctx.lineTo(pt.sx, pt.sy);
+    }
+    ctx.closePath();
+    ctx.clip();
+
+    ctx.strokeStyle = 'rgba(42, 23, 16, 0.34)';
+    ctx.lineWidth = 2;
+    for (let y = 44; y < roomD; y += 44) {
+      const a = isoToScreen(iso, 0, y, 0);
+      const b = isoToScreen(iso, roomW, y, 0);
+      ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke();
+      // Alternating board butt joints
+      const offset = ((y / 44) % 2) * 65;
+      for (let x = 80 + offset; x < roomW; x += 140) {
+        const j1 = isoToScreen(iso, x, y - 44, 0);
+        const j2 = isoToScreen(iso, x, y, 0);
+        ctx.beginPath(); ctx.moveTo(j1.sx, j1.sy); ctx.lineTo(j2.sx, j2.sy); ctx.stroke();
+      }
+    }
+
+    // Cozy Braided Holiday Oval Rug right in the middle of the isometric floor!
+    const rugC = isoToScreen(iso, roomW * 0.52, roomD * 0.54, 0);
+    const rugRx = 148 * iso.isoX;
+    const rugRy = 148 * iso.isoY;
+    ctx.save();
+    ctx.translate(rugC.sx, rugC.sy);
+    ctx.fillStyle = '#b92d27';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath(); ctx.ellipse(0, 0, rugRx, rugRy, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = '#f4c542';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath(); ctx.ellipse(0, 0, rugRx * 0.80, rugRy * 0.80, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = '#3c8c4a';
+    ctx.beginPath(); ctx.ellipse(0, 0, rugRx * 0.60, rugRy * 0.60, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+
+    // Warm golden ambient firelight spilling across the floorboards from the fireplace!
+    const fpGlow = isoToScreen(iso, fireplace.centerX + 40, fireplace.centerY, 0);
+    const flicker = 0.92 + Math.sin(time * 13) * 0.05 + Math.cos(time * 21) * 0.03;
+    const fRad = 210 * flicker;
+    const fg = ctx.createRadialGradient(fpGlow.sx, fpGlow.sy, 14, fpGlow.sx, fpGlow.sy, fRad);
+    fg.addColorStop(0, 'rgba(255, 174, 52, 0.34)');
+    fg.addColorStop(0.55, 'rgba(255, 118, 28, 0.14)');
+    fg.addColorStop(1, 'rgba(255, 118, 28, 0)');
+    ctx.fillStyle = fg;
+    ctx.fillRect(0, 0, worldW, worldH);
+
+    ctx.restore();
+
+    // 5. Wall Fixtures: Frosty Isometric Windows, Toy Shelf, Elf Chute Door & Fairy Lights!
+    // Back-Left Window (between fireplace and front-left edge)
+    this._drawIsoWindow(ctx, iso, 'left', 360, 468, 92, 186, time, true);
+    // Back-Right Window (between chute door & workbench)
+    this._drawIsoWindow(ctx, iso, 'right', 250, 355, 96, 186, time, false);
+    // Wall Toy Shelf above workbench right side
+    this._drawIsoWallShelf(ctx, iso, workbench.x0 + 102, workbench.x1 - 12, 134);
+    // North Pole Arched "ELVES" Chute Door on Back-Right wall
+    this._drawIsoElfDoor(ctx, iso, door);
+    // Twinkling Fairy Lights along top of both back walls
+    this._drawIsoFairyLights(ctx, iso, time);
+
+    // Subtle paper grain overlay
+    const pat = this._ensurePaperPattern(ctx);
+    if (pat) {
+      ctx.fillStyle = pat;
+      ctx.fillRect(0, 0, worldW, worldH);
+    }
+  }
+
+  _drawIsoWindow(ctx, iso, wall, a0, a1, z0, z1, time, hasMoon) {
+    const pt = (a, z) => (wall === 'left' ? isoToScreen(iso, 0, a, z) : isoToScreen(iso, a, 0, z));
+    const p00 = pt(a0, z0);
+    const p10 = pt(a1, z0);
+    const p11 = pt(a1, z1);
+    const p01 = pt(a0, z1);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(p00.sx, p00.sy);
+    ctx.lineTo(p10.sx, p10.sy);
+    ctx.lineTo(p11.sx, p11.sy);
+    ctx.lineTo(p01.sx, p01.sy);
+    ctx.closePath();
+
+    // Clipped starry snowy night sky
+    ctx.save();
+    ctx.clip();
+    const minY = Math.min(p01.sy, p11.sy);
+    const maxY = Math.max(p00.sy, p10.sy);
+    const sky = ctx.createLinearGradient(0, minY, 0, maxY);
+    sky.addColorStop(0, '#142042');
+    sky.addColorStop(1, '#29487a');
+    ctx.fillStyle = sky;
+    ctx.fill();
+
+    // Helper: bilinear interpolate inside window quad (u in 0..1 across width, v in 0..1 bottom->top)
+    const wPt = (u, v) => pt(a0 + (a1 - a0) * u, z0 + (z1 - z0) * v);
+
+    // Stars
+    ctx.fillStyle = '#fff5b8';
+    for (const [su, sv] of [[0.22, 0.78], [0.74, 0.80], [0.50, 0.64], [0.80, 0.50], [0.26, 0.44]]) {
+      const sp = wPt(su, sv);
+      const r = Math.max(0.8, 1.3 + Math.sin(time * 3.2 + su * 9) * 0.7);
+      ctx.beginPath(); ctx.arc(sp.sx, sp.sy, r, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Crescent moon
+    if (hasMoon) {
+      const mp = wPt(0.32, 0.72);
+      ctx.fillStyle = '#ffe98a';
+      ctx.beginPath(); ctx.arc(mp.sx, mp.sy, 11, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#1b2c54';
+      ctx.beginPath(); ctx.arc(mp.sx + 4, mp.sy - 2, 9.5, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Snowy hill at bottom of pane
+    const h0 = wPt(0, 0);
+    const h1 = wPt(1, 0);
+    const h2 = wPt(1, 0.24);
+    const hm = wPt(0.5, 0.30);
+    const h3 = wPt(0, 0.22);
+    ctx.fillStyle = '#d8ebfa';
+    ctx.beginPath();
+    ctx.moveTo(h0.sx, h0.sy);
+    ctx.lineTo(h3.sx, h3.sy);
+    ctx.quadraticCurveTo(hm.sx, hm.sy, h2.sx, h2.sy);
+    ctx.lineTo(h1.sx, h1.sy);
+    ctx.closePath();
+    ctx.fill();
+
+    // Animated falling snow inside window
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+    for (let i = 0; i < 20; i++) {
+      const sf = this.snowflakes[i];
+      const sp = wPt((sf.u + Math.sin(time * 1.4 + sf.drift) * 0.04 + 1) % 1, 1 - sf.v);
+      ctx.beginPath(); ctx.arc(sp.sx, sp.sy, sf.r * 0.85, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+
+    // Window wooden mullions
+    const midA = (a0 + a1) * 0.5;
+    const midZ = (z0 + z1) * 0.5;
+    ctx.strokeStyle = '#7c431f';
+    ctx.lineWidth = 5;
+    const v0 = pt(midA, z0), v1 = pt(midA, z1);
+    const hL = pt(a0, midZ), hR = pt(a1, midZ);
+    ctx.beginPath();
+    ctx.moveTo(v0.sx, v0.sy); ctx.lineTo(v1.sx, v1.sy);
+    ctx.moveTo(hL.sx, hL.sy); ctx.lineTo(hR.sx, hR.sy);
+    ctx.stroke();
+
+    // Chunky wooden outer frame
+    ctx.strokeStyle = '#7c431f';
+    ctx.lineWidth = 7;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(p00.sx, p00.sy); ctx.lineTo(p10.sx, p10.sy);
+    ctx.lineTo(p11.sx, p11.sy); ctx.lineTo(p01.sx, p01.sy);
+    ctx.closePath();
+    ctx.stroke();
+
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+
+    // Wooden sill ledge sticking out slightly
+    if (wall === 'left') {
+      this._isoBox(ctx, iso, 0, a0 - 6, z0 - 6, 10, a1 + 6, z0 + 2, {
+        top: '#f4f9ff', left: '#9e5d32', right: '#854c27',
+      }, 2.2);
+    } else {
+      this._isoBox(ctx, iso, a0 - 6, 0, z0 - 6, a1 + 6, 10, z0 + 2, {
+        top: '#f4f9ff', left: '#9e5d32', right: '#854c27',
+      }, 2.2);
+    }
+
+    ctx.restore();
+  }
+
+  _drawIsoWallShelf(ctx, iso, x0, x1, z) {
+    // Wooden isometric shelf bracketed on Back-Right wall (y = 0..24)
+    this._isoBox(ctx, iso, x0, 0, z - 8, x1, 24, z, {
+      top: '#b5743e', left: '#8b4e27', right: '#733f1e',
+    }, 2.2);
+
+    // Cute wrapped gifts sitting on the shelf
+    this._isoBox(ctx, iso, x0 + 10, 4, z, x0 + 36, 20, z + 24, {
+      top: '#4da6e0', left: '#3b8ec4', right: '#2f729e',
+    }, 2);
+    this._isoBox(ctx, iso, x0 + 44, 5, z, x0 + 68, 20, z + 19, {
+      top: '#e8493f', left: '#d9382e', right: '#b32820',
+    }, 2);
+    // Cute tiny teddy bear on shelf
+    const tb = isoToScreen(iso, x1 - 18, 12, z + 12);
+    ctx.save();
+    ctx.fillStyle = '#b97a45';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(tb.sx - 6, tb.sy - 11, 3.8, 0, Math.PI * 2); ctx.arc(tb.sx + 6, tb.sy - 11, 3.8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(tb.sx, tb.sy + 4, 9, 8, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(tb.sx, tb.sy - 6, 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = INK;
+    ctx.beginPath(); ctx.arc(tb.sx - 3, tb.sy - 7, 1.4, 0, Math.PI * 2); ctx.arc(tb.sx + 3, tb.sy - 7, 1.4, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+
+  _drawIsoElfDoor(ctx, iso, door) {
+    const { x0, x1, h } = door;
+    const midX = (x0 + x1) * 0.5;
+    const w = x1 - x0;
+    const archStartZ = h - w * 0.48;
+
+    // Build arched door polygon on Back-Right wall (y = 0)
+    const archPts = (xA, xB, yDepth = 0) => {
+      const pts = [[xA, yDepth, 0], [xA, yDepth, archStartZ]];
+      const steps = 8;
+      for (let i = 1; i < steps; i++) {
+        const a = Math.PI * (1 - i / steps);
+        const rx = xA + (xB - xA) * (0.5 + 0.5 * Math.cos(a));
+        const rz = archStartZ + (h - archStartZ) * Math.sin(a);
+        pts.push([rx, yDepth, rz]);
+      }
+      pts.push([xB, yDepth, archStartZ], [xB, yDepth, 0]);
+      return pts;
+    };
+
+    // Dark interior behind door
+    this._poly(ctx, iso, archPts(x0, x1, 0), '#24140e', INK, 2.8);
+
+    // Swinging green door leaf
+    const openAngle = this.doorOpen * 1.15;
+    const leafX1 = x0 + w * Math.cos(openAngle);
+    const leafY1 = w * Math.sin(openAngle);
+    const leafPts = [[x0, 0, 0], [x0, 0, archStartZ]];
+    for (let i = 1; i < 8; i++) {
+      const t = i / 8;
+      const a = Math.PI * (1 - t);
+      const frac = 0.5 + 0.5 * Math.cos(a);
+      leafPts.push([
+        x0 + (leafX1 - x0) * frac,
+        leafY1 * frac,
+        archStartZ + (h - archStartZ) * Math.sin(a),
+      ]);
+    }
+    leafPts.push([leafX1, leafY1, archStartZ], [leafX1, leafY1, 0]);
+    this._poly(ctx, iso, leafPts, '#3c8c4a', INK, 2.8);
+
+    // Brass doorknob
+    const knob = isoToScreen(iso, x0 + (leafX1 - x0) * 0.78, leafY1 * 0.78 + 2, 42);
+    ctx.fillStyle = '#f4c542';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(knob.sx, knob.sy, 4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+    // Little "ELVES" plaque above door
+    const pl = isoToScreen(iso, midX, 0, h + 16);
+    ctx.save();
+    ctx.translate(pl.sx, pl.sy);
+    ctx.rotate(Math.atan2(iso.isoY, iso.isoX));
+    ctx.fillStyle = '#f4d39e';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.roundRect(-26, -9, 52, 17, 4); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = INK;
+    ctx.font = '700 9.5px Fredoka, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('ELVES', 0, 0);
+    ctx.restore();
+  }
+
+  _drawIsoFairyLights(ctx, iso, time) {
+    const bulbColors = ['#ff4d4d', '#ffe066', '#4cd964', '#4da6ff', '#ff9f1c'];
+    const { roomW, roomD, wallH } = iso;
+
+    const drawStrand = (wall, len) => {
+      const segs = 3;
+      const segLen = len / segs;
+      for (let s = 0; s < segs; s++) {
+        const a0 = s * segLen;
+        const a1 = (s + 1) * segLen;
+        const p0 = wall === 'left' ? isoToScreen(iso, 0, a0, wallH - 4) : isoToScreen(iso, a0, 0, wallH - 4);
+        const p1 = wall === 'left' ? isoToScreen(iso, 0, a1, wallH - 4) : isoToScreen(iso, a1, 0, wallH - 4);
+        const pm = wall === 'left'
+          ? isoToScreen(iso, 0, (a0 + a1) * 0.5, wallH - 36)
+          : isoToScreen(iso, (a0 + a1) * 0.5, 0, wallH - 36);
+
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(p0.sx, p0.sy);
+        ctx.quadraticCurveTo(pm.sx, pm.sy, p1.sx, p1.sy);
+        ctx.stroke();
+
+        for (let i = 1; i <= 3; i++) {
+          const t = i / 4;
+          const bx = (1 - t) * (1 - t) * p0.sx + 2 * (1 - t) * t * pm.sx + t * t * p1.sx;
+          const by = (1 - t) * (1 - t) * p0.sy + 2 * (1 - t) * t * pm.sy + t * t * p1.sy;
+          const idx = s * 3 + i + (wall === 'right' ? 10 : 0);
+          const col = bulbColors[idx % bulbColors.length];
+          const glow = 0.6 + 0.4 * Math.sin(time * 3.5 + idx * 1.4);
+
+          ctx.fillStyle = col;
+          ctx.globalAlpha = 0.25 * glow;
+          ctx.beginPath(); ctx.arc(bx, by + 5, 11, 0, Math.PI * 2); ctx.fill();
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = INK;
+          ctx.lineWidth = 1.8;
+          ctx.beginPath(); ctx.ellipse(bx, by + 5, 3.8, 5.5, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        }
+      }
+    };
+
+    ctx.save();
+    drawStrand('left', roomD);
+    drawStrand('right', roomW);
+    ctx.restore();
+  }
+
+  // ---- Depth-Sorted 3D Isometric Furniture & Hazards ----
+  // Returns renderable entries `{ depth, draw(ctx) }` merged with elves for proper occlusion!
+  getDepthRenderables(layout, time) {
+    const { iso, tree, fireplace, spikeBox, spikes, workbench, sawblade } = layout;
+    return [
+      {
+        depth: tree.x + tree.y,
+        draw: (ctx) => this._drawIsoTree(ctx, iso, tree, time),
+      },
+      {
+        depth: fireplace.x1 + (fireplace.y0 + fireplace.y1) * 0.5,
+        draw: (ctx) => this._drawIsoFireplace(ctx, iso, fireplace, time),
+      },
+      {
+        depth: (spikeBox.x0 + spikeBox.x1) * 0.5 + (spikeBox.y0 + spikeBox.y1) * 0.5,
+        draw: (ctx) => this._drawIsoSpikes(ctx, iso, spikeBox, spikes, time),
+      },
+      {
+        depth: (workbench.x0 + workbench.x1) * 0.5 + workbench.y1,
+        draw: (ctx) => this._drawIsoWorkbenchAndSaw(ctx, iso, workbench, sawblade),
+      },
+    ];
+  }
+
+  _drawIsoTree(ctx, iso, tree, time) {
+    const base = isoToScreen(iso, tree.x, tree.y, 0);
+    ctx.save();
+    // Floor shadow
+    ctx.fillStyle = 'rgba(42, 23, 16, 0.25)';
+    ctx.beginPath();
+    ctx.ellipse(base.sx, base.sy + 2, 34, 16, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Trunk
+    ctx.fillStyle = '#73411e';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.roundRect(base.sx - 8, base.sy - 20, 16, 22, 3);
+    ctx.fill();
+    ctx.stroke();
+
+    // 3 fluffy storybook pine tiers
+    const tiers = [
+      { y: -16, w: 42, h: 48 },
+      { y: -46, w: 34, h: 44 },
+      { y: -74, w: 25, h: 40 },
+    ];
+    const ornCols = ['#e6392f', '#ffe066', '#4da6ff', '#ffffff'];
+    tiers.forEach((tr, ti) => {
+      ctx.fillStyle = ti === 0 ? '#2b7a3d' : ti === 1 ? '#348c46' : '#3ea052';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2.6;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(base.sx, base.sy + tr.y - tr.h);
+      ctx.lineTo(base.sx + tr.w, base.sy + tr.y);
+      ctx.quadraticCurveTo(base.sx, base.sy + tr.y + 10, base.sx - tr.w, base.sy + tr.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Ornaments
+      for (let i = -1; i <= 1; i++) {
+        const ox = base.sx + i * tr.w * 0.45;
+        const oy = base.sy + tr.y - 6 - (i === 0 ? 6 : 0);
+        ctx.fillStyle = ornCols[(ti + i + 4) % ornCols.length];
+        ctx.lineWidth = 1.8;
+        ctx.beginPath(); ctx.arc(ox, oy, 4.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      }
+    });
+
+    // Golden twinkling star on top
+    const sy = base.sy - 118;
+    const pulse = 1 + Math.sin(time * 4) * 0.08;
+    ctx.translate(base.sx, sy);
+    ctx.scale(pulse, pulse);
+    ctx.fillStyle = '#ffe066';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const a = -Math.PI * 0.5 + (i * Math.PI) / 5;
+      const r = i % 2 === 0 ? 11 : 5;
+      if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+      else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  _drawIsoFireplace(ctx, iso, fp, time) {
+    const { x0, x1, y0, y1, h } = fp;
+    ctx.save();
+
+    // 1. Main stone fireplace body (0..h)
+    this._isoBox(ctx, iso, x0, y0, 0, x1, y1, h, {
+      top: '#a99d94', left: '#8b7f77', right: '#a0948b',
+    }, 2.8);
+
+    // Cute cobblestone details on the front-right facing stone face (x = x1)
+    const stones = [
+      [y0 + 12, y0 + 54, h - 32, h - 10],
+      [y0 + 62, y0 + 106, h - 30, h - 8],
+      [y0 + 114, y1 - 10, h - 32, h - 10],
+      [y0 + 10, y0 + 30, 56, 86],
+      [y1 - 30, y1 - 10, 56, 86],
+      [y0 + 10, y0 + 28, 16, 46],
+      [y1 - 28, y1 - 10, 16, 46],
+    ];
+    for (const [sy0, sy1, sz0, sz1] of stones) {
+      this._poly(ctx, iso, [
+        [x1, sy0, sz0], [x1, sy1, sz0], [x1, sy1, sz1], [x1, sy0, sz1],
+      ], '#b5aaa0', INK, 1.8);
+    }
+
+    // 2. Dark recessed hearth arch on face x = x1 (clipped flames stay neatly inside!)
+    const hy0 = y0 + 30;
+    const hy1 = y1 - 30;
+    const archZ = 54;
+    const archTopZ = 92;
+    const hearthPts = [[x1, hy0, 0], [x1, hy0, archZ]];
+    for (let i = 1; i < 8; i++) {
+      const a = Math.PI * (1 - i / 8);
+      const hy = hy0 + (hy1 - hy0) * (0.5 + 0.5 * Math.cos(a));
+      const hz = archZ + (archTopZ - archZ) * Math.sin(a);
+      hearthPts.push([x1, hy, hz]);
+    }
+    hearthPts.push([x1, hy1, archZ], [x1, hy1, 0]);
+    this._poly(ctx, iso, hearthPts, '#23130f', INK, 2.8);
+
+    // Clipped glowing log + animated flames inside hearth arch
+    ctx.save();
+    ctx.beginPath();
+    hearthPts.forEach((pt, idx) => {
+      const p = isoToScreen(iso, pt[0], pt[1], pt[2]);
+      if (idx === 0) ctx.moveTo(p.sx, p.sy);
+      else ctx.lineTo(p.sx, p.sy);
+    });
+    ctx.closePath();
+    ctx.clip();
+
+    const fc = isoToScreen(iso, x1 - 4, (hy0 + hy1) * 0.5, 10);
+    ctx.fillStyle = '#5c3118';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.ellipse(fc.sx, fc.sy, 22, 8, -0.35, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    const drawFlame = (ox, oy, fw, fh, col, phase) => {
+      const sway = Math.sin(time * 12 + phase) * 5;
+      const stretch = 1 + Math.cos(time * 16 + phase) * 0.12;
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(fc.sx + ox - fw * 0.5, fc.sy + oy);
+      ctx.quadraticCurveTo(fc.sx + ox - fw * 0.6, fc.sy + oy - fh * 0.5, fc.sx + ox + sway, fc.sy + oy - fh * stretch);
+      ctx.quadraticCurveTo(fc.sx + ox + fw * 0.6, fc.sy + oy - fh * 0.5, fc.sx + ox + fw * 0.5, fc.sy + oy);
+      ctx.closePath();
+      ctx.fill();
+    };
+    drawFlame(-12, 2, 24, 48, '#e63917', 0.4);
+    drawFlame(12, -2, 22, 44, '#e63917', 2.1);
+    drawFlame(0, 0, 34, 66, '#ff6b00', 1.1);
+    drawFlame(0, 2, 20, 42, '#ffd000', 3.4);
+    drawFlame(-8, 2, 12, 25, '#fff3a1', 5.0);
+    ctx.restore();
+
+    // Re-stroke hearth arch outline crisp on top of clipped flames
+    this._poly(ctx, iso, hearthPts, null, INK, 2.8);
+
+    // 3. Sturdy wooden mantelpiece (h..h+14)
+    const mantleTop = h + 14;
+    this._isoBox(ctx, iso, x0, y0 - 8, h, x1 + 10, y1 + 8, mantleTop, {
+      top: '#9c5b2e', left: '#733e1c', right: '#854922',
+    }, 2.8);
+
+    // 4. Chimney shaft resting solidly ON TOP of the mantelpiece up to wall top (flush with Back-Left wall!)
+    const chimX1 = x1 - 22;
+    const chimY0 = y0 + 26;
+    const chimY1 = y1 - 26;
+    const chimTop = iso.wallH;
+    this._isoBox(ctx, iso, x0, chimY0, mantleTop, chimX1, chimY1, chimTop, {
+      top: '#7d7169', left: '#8d8078', right: '#9f938a',
+    }, 2.6);
+    // Dark chimney flue recessed into top face
+    this._poly(ctx, iso, [
+      [x0 + 10, chimY0 + 16, chimTop],
+      [chimX1 - 10, chimY0 + 16, chimTop],
+      [chimX1 - 10, chimY1 - 16, chimTop],
+      [x0 + 10, chimY1 - 16, chimTop],
+    ], '#2b1c17', INK, 1.8);
+    // Cute stones on chimney face
+    for (const [cy0, cy1, cz0, cz1] of [
+      [chimY0 + 10, chimY0 + 46, mantleTop + 10, mantleTop + 26],
+      [chimY0 + 54, chimY1 - 10, mantleTop + 22, mantleTop + 38],
+      [chimY0 + 14, chimY0 + 52, mantleTop + 40, mantleTop + 54],
+    ]) {
+      if (cz1 < chimTop - 4) {
+        this._poly(ctx, iso, [
+          [chimX1, cy0, cz0], [chimX1, cy1, cz0], [chimX1, cy1, cz1], [chimX1, cy0, cz1],
+        ], '#b5aaa0', INK, 1.6);
+      }
+    }
+
+    // 5. Christmas stockings hanging cleanly off the front edge of the mantelpiece!
+    const stockCols = ['#d9382e', '#3c9a4c', '#d9382e'];
+    stockCols.forEach((col, i) => {
+      const sy = y0 + 26 + i * 52;
+      const sp = isoToScreen(iso, x1 + 9, sy, h);
+      const swing = Math.sin(time * 1.8 + i) * 0.06;
+      ctx.save();
+      ctx.translate(sp.sx, sp.sy);
+      ctx.rotate(swing);
+      ctx.fillStyle = col;
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-5, 0); ctx.lineTo(5, 0); ctx.lineTo(6, 16);
+      ctx.quadraticCurveTo(12, 19, 9, 25);
+      ctx.quadraticCurveTo(3, 28, -5, 22);
+      ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fff5e1';
+      ctx.beginPath(); ctx.roundRect(-7, -2, 14, 6, 3); ctx.fill(); ctx.stroke();
+      ctx.restore();
+    });
+
+    // 6. Cute tiny snowglobe sitting cleanly in front of the chimney on the mantelpiece!
+    const sg = isoToScreen(iso, x1 - 4, y0 + 18, mantleTop + 12);
+    ctx.fillStyle = '#a8e0ff';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(sg.sx, sg.sy, 10.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#d9382e';
+    ctx.fillRect(sg.sx - 8.5, sg.sy + 6.5, 17, 5);
+    ctx.strokeRect(sg.sx - 8.5, sg.sy + 6.5, 17, 5);
+
+    ctx.restore();
+  }
+
+  _drawIsoSpikes(ctx, iso, box, spikes, time) {
+    ctx.save();
+    // Green festive wooden planter box
+    this._isoBox(ctx, iso, box.x0, box.y0, 0, box.x1, box.y1, box.topZ, {
+      top: '#479e57', left: '#2f723b', right: '#3c8c4a',
+    }, 2.8);
+
+    // Red festive ribbon wrapped cleanly around BOTH visible front faces!
+    this._poly(ctx, iso, [
+      [box.x0 + 1, box.y1, 9], [box.x1 - 1, box.y1, 9], [box.x1 - 1, box.y1, 19], [box.x0 + 1, box.y1, 19],
+    ], '#b82a23', INK, 1.6);
+    this._poly(ctx, iso, [
+      [box.x1, box.y0 + 1, 9], [box.x1, box.y1 - 1, 9], [box.x1, box.y1 - 1, 19], [box.x1, box.y0 + 1, 19],
+    ], '#d9382e', INK, 1.6);
+
+    // "POINTY!" tag centered on front-right ribbon
+    const tp = isoToScreen(iso, box.x1 + 2, (box.y0 + box.y1) * 0.5, 14);
+    ctx.save();
+    ctx.translate(tp.sx, tp.sy);
+    ctx.rotate(-Math.atan2(iso.isoY, iso.isoX));
+    ctx.fillStyle = '#fff5e1';
+    ctx.font = '700 9px Fredoka, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('POINTY!', 0, 0);
+    ctx.restore();
+
+    // Sort spikes back-to-front by isometric depth before drawing
+    const sortedSpikes = spikes.slice().sort((a, b) => (a.x + a.y) - (b.x + b.y));
+    for (let i = 0; i < sortedSpikes.length; i++) {
+      const sp = sortedSpikes[i];
+      const base = isoToScreen(iso, sp.x, sp.y, box.topZ);
+      const tip = isoToScreen(iso, sp.x, sp.y, sp.tipZ);
+      const w = 14;
+
+      // Neat dark socket ellipse on planter top where the candy cane emerges
+      ctx.fillStyle = '#23592d';
+      ctx.beginPath();
+      ctx.ellipse(base.sx, base.sy, w * 0.62, w * 0.30, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const traceSpike = () => {
+        ctx.beginPath();
+        ctx.moveTo(base.sx - w * 0.5, base.sy);
+        ctx.lineTo(base.sx - w * 0.4, tip.sy + 18);
+        ctx.lineTo(tip.sx, tip.sy);
+        ctx.lineTo(base.sx + w * 0.4, tip.sy + 18);
+        ctx.lineTo(base.sx + w * 0.5, base.sy);
+        ctx.quadraticCurveTo(base.sx, base.sy + 4, base.sx - w * 0.5, base.sy);
+        ctx.closePath();
+      };
+
+      ctx.save();
+      traceSpike();
+      ctx.fillStyle = '#fff9f2';
+      ctx.fill();
+
+      // Clipped diagonal red peppermint stripes
+      ctx.save();
+      ctx.clip();
+      ctx.strokeStyle = '#df2929';
+      ctx.lineWidth = 5.5;
+      for (let sy = tip.sy - 8; sy < base.sy + 14; sy += 14) {
+        ctx.beginPath();
+        ctx.moveTo(base.sx - 16, sy);
+        ctx.lineTo(base.sx + 16, sy + 10);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Rebuild spike path before stroking outer ink outline (avoids stroking the last stripe!)
+      traceSpike();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2.6;
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+
+      // Sparkle glint on razor sharp tip
+      const glint = 0.5 + 0.5 * Math.sin(time * 4.5 + i * 2.1);
+      if (glint > 0.72) {
+        const gs = (glint - 0.72) * 24;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(tip.sx - gs, tip.sy); ctx.lineTo(tip.sx + gs, tip.sy);
+        ctx.moveTo(tip.sx, tip.sy - gs); ctx.lineTo(tip.sx, tip.sy + gs);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  _drawIsoWorkbenchAndSaw(ctx, iso, wb, saw) {
+    ctx.save();
+    const { x0, x1, y0, y1, topZ } = wb;
+
+    // Floor shadow beneath workbench
+    this._poly(ctx, iso, [
+      [x0 + 4, y0 + 4, 0], [x1 + 4, y0 + 4, 0], [x1 + 4, y1 + 4, 0], [x0 + 4, y1 + 4, 0],
+    ], 'rgba(42, 23, 16, 0.24)', null, 0);
+
+    // Back legs drawn BEHIND apron
+    const legW = 18;
+    const legCols = { top: '#8b4e27', left: '#78421f', right: '#663618' };
+    this._isoBox(ctx, iso, x0 + 8, y0 + 8, 0, x0 + 8 + legW, y0 + 8 + legW, topZ - 12, legCols, 2.2);
+    this._isoBox(ctx, iso, x1 - 8 - legW, y0 + 8, 0, x1 - 8, y0 + 8 + legW, topZ - 12, legCols, 2.2);
+
+    // Apron panel box beneath tabletop
+    this._isoBox(ctx, iso, x0 + 16, y0 + 14, topZ - 42, x1 - 16, y1 - 12, topZ - 10, {
+      top: '#a86939', left: '#b47440', right: '#93582c',
+    }, 2.4);
+
+    // Front legs drawn cleanly IN FRONT OF apron
+    this._isoBox(ctx, iso, x0 + 8, y1 - 8 - legW, 0, x0 + 8 + legW, y1 - 8, topZ - 12, legCols, 2.2);
+    this._isoBox(ctx, iso, x1 - 8 - legW, y1 - 8 - legW, 0, x1 - 8, y1 - 8, topZ - 12, legCols, 2.2);
+
+    // Yellow "TOY SAW" caution tag on the front-left facing apron (clearly below tabletop overhang!)
+    const tagC = isoToScreen(iso, (x0 + x1) * 0.5, y1 - 11, topZ - 30);
+    ctx.save();
+    ctx.translate(tagC.sx, tagC.sy);
+    ctx.rotate(Math.atan2(iso.isoY, iso.isoX));
+    ctx.fillStyle = '#ffe066';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.roundRect(-34, -10, 68, 20, 4); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = INK;
+    ctx.font = '700 10.5px Fredoka, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('TOY SAW', 0, 1);
+    ctx.restore();
+
+    // Thick butcher-block tabletop
+    this._isoBox(ctx, iso, x0, y0, topZ - 14, x1, y1, topZ, {
+      top: '#dba367', left: '#c4864b', right: '#a36834',
+    }, 2.8);
+
+    // Spinning Circular Toy Sawblade properly projected into the isometric vertical X-Z plane!
+    // Aligned 100% flush with the diagonal recessed slot on the tabletop!
+    const sc = isoToScreen(iso, saw.x, saw.y, topZ);
+    const isoLen = Math.hypot(iso.isoX, iso.isoY);
+    const ux = iso.isoX / isoLen;
+    const uy = iso.isoY / isoLen;
+
+    ctx.save();
+    ctx.translate(sc.sx, sc.sy);
+    // Transform local (u, v) -> screen: u runs along the diagonal tabletop slot, v runs vertically!
+    ctx.transform(ux, uy, 0, 1, 0, 0);
+
+    // Dark recessed tabletop saw slot cleanly matching the exact blade width
+    ctx.strokeStyle = '#24140e';
+    ctx.lineWidth = 5.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-saw.r - 6, 0);
+    ctx.lineTo(saw.r + 6, 0);
+    ctx.stroke();
+
+    // Clip bottom half of spinning blade cleanly right at the slot line (v <= 0)!
+    ctx.beginPath();
+    ctx.rect(-saw.r - 12, -saw.r - 12, (saw.r + 12) * 2, saw.r + 12);
+    ctx.clip();
+
+    ctx.rotate(this.sawAngle);
+
+    const teeth = 16;
+    ctx.fillStyle = '#d5dde3';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.3;
+    ctx.beginPath();
+    for (let i = 0; i < teeth; i++) {
+      const a0 = (i / teeth) * Math.PI * 2;
+      const a1 = ((i + 0.45) / teeth) * Math.PI * 2;
+      const a2 = ((i + 0.85) / teeth) * Math.PI * 2;
+      const rOut = saw.r + 3;
+      const rIn = saw.r - 6;
+      if (i === 0) ctx.moveTo(Math.cos(a0) * rIn, Math.sin(a0) * rIn);
+      else ctx.lineTo(Math.cos(a0) * rIn, Math.sin(a0) * rIn);
+      ctx.lineTo(Math.cos(a1) * rOut, Math.sin(a1) * rOut);
+      ctx.lineTo(Math.cos(a2) * rIn, Math.sin(a2) * rIn);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.strokeStyle = '#9aa8b3';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(0, 0, saw.r * 0.55, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = '#d9382e';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(0, 0, 7.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.restore();
+
+    // Cute miniature wooden toy train sitting on the far right of the workbench!
+    const tx0 = x1 - 66;
+    const ty0 = y0 + 40;
+    this._isoBox(ctx, iso, tx0, ty0, topZ + 4, tx0 + 42, ty0 + 24, topZ + 18, {
+      top: '#e8493f', left: '#d9382e', right: '#b0271e',
+    }, 2);
+    this._isoBox(ctx, iso, tx0 + 20, ty0 + 2, topZ + 18, tx0 + 40, ty0 + 22, topZ + 31, {
+      top: '#4db35e', left: '#3c9a4c', right: '#2c7839',
+    }, 2);
+    // Tiny yellow train wheels on the front-left side
+    for (const wx of [tx0 + 10, tx0 + 32]) {
+      const wp = isoToScreen(iso, wx, ty0 + 24, topZ + 5);
+      ctx.fillStyle = '#f4c542';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.arc(wp.sx, wp.sy, 4.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  // Layer 2: Centerpiece Swinging "CHRISTMAS RECKONING" Countdown Sign
+  renderCountdownSign(ctx, sign, ceilingY, signBloodCanvas, time) {
+    const cd = getChristmasCountdown();
+    const halfW = sign.w * 0.5;
+    const halfH = sign.h * 0.5;
+
+    const leftRing = sign.localToWorld(-halfW + 44, -halfH + 4);
+    const rightRing = sign.localToWorld(halfW - 44, -halfH + 4);
+    const leftAnchorX = sign.restX - halfW + 44;
+    const rightAnchorX = sign.restX + halfW - 44;
+
+    ctx.save();
+    for (const [ax, rx, ry] of [
+      [leftAnchorX, leftRing.x, leftRing.y],
+      [rightAnchorX, rightRing.x, rightRing.y],
+    ]) {
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 8.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(ax, ceilingY - 4); ctx.lineTo(rx, ry); ctx.stroke();
+      ctx.strokeStyle = '#d4a36a';
+      ctx.lineWidth = 4.2;
+      ctx.beginPath(); ctx.moveTo(ax, ceilingY - 4); ctx.lineTo(rx, ry); ctx.stroke();
+    }
+    ctx.restore();
+
+    ctx.save();
+    ctx.translate(sign.cx, sign.cy);
+    ctx.rotate(sign.angle);
+
+    // Drop shadow
+    ctx.fillStyle = 'rgba(18, 10, 8, 0.34)';
+    ctx.beginPath(); ctx.roundRect(-halfW + 6, -halfH + 9, sign.w, sign.h, 20); ctx.fill();
+
+    // Outer wooden board
+    ctx.fillStyle = '#b9763c';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.roundRect(-halfW, -halfH, sign.w, sign.h, 20); ctx.fill(); ctx.stroke();
+
+    // Cream inner face
+    ctx.fillStyle = '#fff5e0';
+    ctx.strokeStyle = '#7e4820';
+    ctx.lineWidth = 2.8;
+    ctx.beginPath(); ctx.roundRect(-halfW + 11, -halfH + 11, sign.w - 22, sign.h - 22, 13); ctx.fill(); ctx.stroke();
+
+    // Brass rivets
+    for (const [rx, ry] of [[-halfW + 44, -halfH + 4], [halfW - 44, -halfH + 4]]) {
+      ctx.fillStyle = '#f4c542';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.arc(rx, ry, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+
+    // Title
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '700 24px Fredoka, Comic Sans MS, sans-serif';
+    ctx.lineWidth = 5;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = INK;
+    ctx.strokeText('CHRISTMAS RECKONING', 0, -halfH + 34);
+    ctx.fillStyle = '#d9342b';
+    ctx.fillText('CHRISTMAS RECKONING', 0, -halfH + 34);
+
+    if (cd.isChristmas) {
+      const pulse = 1 + Math.sin(time * 6) * 0.04;
+      ctx.save();
+      ctx.scale(pulse, pulse);
+      ctx.font = '700 32px Fredoka, Comic Sans MS, sans-serif';
+      ctx.fillStyle = '#2d7a3e';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 5;
+      ctx.strokeText('IT IS CHRISTMAS!', 0, 18);
+      ctx.fillText('IT IS CHRISTMAS!', 0, 18);
+      ctx.restore();
+    } else {
+      const boxes = [
+        { val: String(cd.days), label: 'DAYS' },
+        { val: pad2(cd.hours), label: 'HOURS' },
+        { val: pad2(cd.minutes), label: 'MINS' },
+        { val: pad2(cd.seconds), label: 'SECS' },
+      ];
+      const boxW = 84;
+      const boxH = 66;
+      const gap = 12;
+      const startX = -((boxW * 4 + gap * 3) * 0.5) + boxW * 0.5;
+      const boxY = 17;
+
+      boxes.forEach((b, i) => {
+        const bx = startX + i * (boxW + gap);
+        ctx.fillStyle = '#fffdf8';
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 2.8;
+        ctx.beginPath(); ctx.roundRect(bx - boxW * 0.5, boxY - boxH * 0.5, boxW, boxH, 11); ctx.fill(); ctx.stroke();
+
+        ctx.fillStyle = i % 2 === 0 ? '#d9382e' : '#3c9a4c';
+        ctx.beginPath(); ctx.roundRect(bx - boxW * 0.5 + 1.5, boxY - boxH * 0.5 + 1.5, boxW - 3, 17, [9, 9, 0, 0]); ctx.fill();
+
+        ctx.fillStyle = '#fffdf8';
+        ctx.font = '700 10.5px Fredoka, sans-serif';
+        ctx.fillText(b.label, bx, boxY - boxH * 0.5 + 10.5);
+
+        ctx.fillStyle = INK;
+        ctx.font = '700 32px Fredoka, Comic Sans MS, sans-serif';
+        ctx.fillText(b.val, bx, boxY + 10);
+      });
+    }
+
+    this._drawHollySprig(ctx, -halfW + 10, -halfH + 10, -0.3);
+    this._drawHollySprig(ctx, halfW - 10, -halfH + 10, 0.3);
+
+    if (signBloodCanvas) {
+      ctx.save();
+      ctx.beginPath(); ctx.roundRect(-halfW, -halfH, sign.w, sign.h, 20); ctx.clip();
+      ctx.drawImage(signBloodCanvas, -halfW, -halfH);
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  _drawHollySprig(ctx, x, y, rot) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.fillStyle = '#3c9a4c';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.2;
+    for (const dir of [-1, 1]) {
+      ctx.beginPath(); ctx.ellipse(dir * 11, 0, 12, 6, dir * 0.35, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+    ctx.fillStyle = '#e62c25';
+    for (const [bx, by] of [[-4, 2], [4, 2], [0, -3]]) {
+      ctx.beginPath(); ctx.arc(bx, by, 4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Layer 3: Hidden-until-first-kill swinging wooden casualty plaque
+  renderCasualtyPlaque(ctx, isCompact = false) {
+    if (this.casualties <= 0 && this.plaqueDrop <= 0.01) return;
+
+    const px = isCompact ? 96 : 118;
+    const py = 16 + this.plaqueDrop * 24 - (1 - this.plaqueDrop) * 110;
+    const w = isCompact ? 162 : 186;
+    const h = 54;
+
+    ctx.save();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath(); ctx.moveTo(px, -4); ctx.lineTo(px, py); ctx.stroke();
+
+    ctx.translate(px, py);
+    ctx.rotate(this.plaqueTilt);
+
+    ctx.fillStyle = '#fff5e0';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 3.2;
+    ctx.beginPath(); ctx.roundRect(-w * 0.5, 0, w, h, 14); ctx.fill(); ctx.stroke();
+
+    ctx.fillStyle = '#d9382e';
+    ctx.beginPath(); ctx.roundRect(-w * 0.5 + 1.5, 1.5, w - 3, 20, [12, 12, 0, 0]); ctx.fill();
+
+    ctx.fillStyle = '#fffdf8';
+    ctx.font = '700 11px Fredoka, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('WORKSHOP INCIDENTS', 0, 12);
+
+    ctx.fillStyle = '#ffd6b5';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(-28, 38, 10, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-33, 35); ctx.lineTo(-29, 39);
+    ctx.moveTo(-29, 35); ctx.lineTo(-33, 39);
+    ctx.moveTo(-27, 35); ctx.lineTo(-23, 39);
+    ctx.moveTo(-23, 35); ctx.lineTo(-27, 39);
+    ctx.stroke();
+
+    ctx.fillStyle = '#b91515';
+    ctx.font = '700 26px Fredoka, Comic Sans MS, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(`× ${this.casualties}`, -10, 40);
+
+    ctx.restore();
+  }
+}

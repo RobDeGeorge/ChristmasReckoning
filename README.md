@@ -1,89 +1,65 @@
 # Christmas Reckoning
 
-**www.ChristmasReckoning.com** is a Santa tracker. It shows the flight path Santa will take around
-the world, counts down to liftoff, and on Christmas Eve follows him live.
+**www.ChristmasReckoning.com** is an interactive 2.5D isometric Santa's Workshop Christmas countdown built with pure HTML5 Canvas, zero runtime dependencies, and a custom 120 Hz 3D Verlet ragdoll physics engine.
 
-It is a [Qt 6](https://www.qt.io) / QML application compiled to WebAssembly and hosted on GitHub Pages.
+## What's in the workshop
 
-## What's on the site
+- **Swinging Christmas countdown sign**: Counts down live to December 25th local time (and flips to `IT IS CHRISTMAS!` on Christmas Day). Throw elves up into it to make it swing, bonk, and catch splatters.
+- **2.5D Isometric Verlet ragdoll elves**: Elves roam freely across the isometric workshop floor using analytical 2-bone inverse kinematics, hammer away at toys, panic when danger strikes, tumble with full 120 Hz ragdoll physics, bowl into each other, and smoothly scramble back to their feet.
+- **Interactive workshop hazards**:
+  - **Roaring Stone Fireplace**: Toss elves into the hearth to ignite them (leaving charred scorch marks across the floorboards).
+  - **Spinning Toy Saw**: Drag or fling elves onto the workbench's circular sawblade for sparks, comic `BZZZT!` popups, and limb dismemberment.
+  - **Candy-Cane Spikes (`POINTY!`)**: Skewer flying elves onto sharpened peppermint spikes—pull them off, or yank a limb to tear them apart.
+- **Comic book flair & procedural Web Audio**: Head-tracking speech bubbles, punchy comic onomatopoeia (`BONK!`, `SPLAT!`, `CRUNCH!`, `WHAM!`, `RIP!`, `POP!`, `BZZZT!`, `CRISPY!`, `SKEWERED!`), persistent isometric floor/wall/sign blood splatters, a hidden-until-first-kill swinging **Workshop Incidents** counter, procedural sound effects, and an optional music-box *Deck the Halls* toggle.
+- **Desktop & mobile ready**: Responsive portrait and landscape phone layouts, generous touch targets, and **2-finger multi-touch** support so you can grab two limbs on a touchscreen and pull them apart.
 
-One screen:
+## Running locally
 
-- **Before Christmas Eve:** a countdown to liftoff, a preview of the route on a globe, when Santa
-  reaches your time zone, and a "Remind me" button that saves a calendar reminder.
-- **On the night** (from two hours before liftoff): Santa's real position, live, with the path he
-  has flown and the path still to come. `christmasreckoning.com/#/live` is the link to share.
-- **Afterwards:** a replay, until the countdown to next year takes over.
+No build step or dependencies required—just serve the repository root over HTTP:
 
-### How the flight is worked out
+```sh
+python3 -m http.server 8000
+```
 
-Santa visits every child under 18, between 22:00 and 06:00 local time, one time zone after another.
-Households come from UN population and household data placed on the ~1 km GHSL population grid;
-the scheduler in `src/core` turns the time zones' delivery windows into a timetable, and the route
-follows the populated places inside each zone. The position is a pure function of the clock, so
-everyone watching sees the same sleigh at the same moment.
+Then open <http://localhost:8000/>.
+
+Preview any date or Christmas Day itself with `?now=`:
+
+```text
+http://localhost:8000/?now=2026-12-25T09:00:00
+```
+
+## Smoke testing
+
+Requires Node 22+ and Chromium or Google Chrome:
+
+```sh
+node tools/smoke.mjs
+```
 
 ## Repository layout
 
-```
-src/core/      scheduler, flight plan, timeline, world-data reader (C++20 + QtCore, unit-tested)
-src/app/       Qt Quick app: the tracker page, globe shader, platform bridge
-tests/         Qt Test suites (countdown, sun position, scheduler, flight plan, real data)
-data/          world.bin + delivery.png (generated, committed) and world-report.json
-tools/data/    dataset fetching (pinned SHA-256) and the world builder
-tools/fonts/   subset OFL fonts     tools/web/  site packager
-tools/smoke/   headless-Chromium smoke test and screenshot gallery
-web/           HTML shell, streaming loader, styles, NASA textures
-docs/BRIEF.md  the original brief
-```
-
-## Building
-
-Requirements: Qt 6.12.0 for desktop (`gcc_64`) and for WebAssembly (`wasm_singlethread`, with
-`qtshadertools`); Emscripten **5.0.5** (the version Qt 6.12 is built with); CMake ≥ 3.24 and Ninja.
-Build trees live outside the repository, in `~/build/christmasreckoning`.
-
-```sh
-pip install aqtinstall
-aqt install-qt linux desktop 6.12.0 linux_gcc_64 -m qtshadertools -O ~/Qt
-aqt install-qt all_os wasm 6.12.0 wasm_singlethread -m qtshadertools -O ~/Qt
-# Emscripten: https://emscripten.org/docs/getting_started/downloads.html → emsdk install/activate 5.0.5
-
-tools/dev.sh native     # desktop build + tests
-tools/dev.sh test       # run the unit tests
-tools/dev.sh wasm       # WebAssembly build
-tools/dev.sh package    # assemble the site in ~/build/christmasreckoning/dist
-tools/dev.sh serve      # http://localhost:8000
-tools/dev.sh smoke      # headless browser checks (needs puppeteer-core; see tools/package.json)
+```text
+index.html        Main page, HUD controls, and metadata
+style.css         Responsive desktop & mobile wooden HUD styling
+js/
+  main.js         120 Hz simulation loop, 2.5D grabbing, bowling & ragdoll collisions
+  physics.js      Isometric projection, 3D Verlet helpers, 2-bone IK & swinging sign
+  scene.js        Storybook isometric room, windows, fireplace, sawbench, spikes & plaques
+  elf.js          Articulated 3D ragdoll elf, AI steering, dismemberment & cartoon rendering
+  blood.js        Persistent floor/wall/sign splatters, drips, 3D particles & comic popups
+  audio.js        Procedural Web Audio SFX & music-box Deck the Halls
+  countdown.js    Local Christmas countdown + ?now= preview override
+tools/smoke.mjs   Zero-dependency headless Chrome smoke test (desktop + mobile)
+.github/workflows/site.yml  CI smoke test and GitHub Pages deployment
 ```
 
-Preview any moment: add `?now=2026-12-24T20:00:00Z` to the URL (`CR_NOW=…` for the desktop build).
+## Branches
 
-### Regenerating the data
-
-```sh
-python3 tools/data/fetch.py          # downloads ~600 MB into ~/.cache/christmasreckoning/raw
-python3 tools/data/build_world.py    # ~2 minutes; writes data/world.bin, delivery.png, world-report.json
-```
-
-Dependencies: `numpy rasterio pyshp openpyxl scipy pillow`. Every input is pinned by SHA-256 in
-`tools/data/sources.json`.
-
-## Deployment
-
-Every push runs `.github/workflows/site.yml`:
-1. Native unit tests.
-2. The WebAssembly build.
-3. A headless Chrome smoke test (the tracker before, during and after the flight; the countdown
-   across time zones).
-4. On `master`, a deploy to GitHub Pages.
-
-The `.wasm` ships precompressed and with content-hashed names, so a browser can never mix an old
-script with a new binary.
+- `master` — Live 2.5D isometric Santa's Workshop deployed to GitHub Pages.
+- `qt-santa-tracker` — Previous Qt 6 / QML WebAssembly live Santa tracker build.
+- `workshop-experiment` through `workshop-experiment-6` — Earlier workshop iterations and prototypes.
 
 ## Licence
 
-The code is licensed under **GPL-3.0-or-later** (`LICENSE`). Fonts are SIL OFL. The data comes from
-UN WPP and the UN household database (CC BY 3.0 IGO), JRC GHSL (CC BY 4.0), Natural Earth (public
-domain), and timezone-boundary-builder (ODbL; the derived zone tables are shared under ODbL). NASA
-imagery is public domain. Full credits are in `THIRD_PARTY_NOTICES.md`.
+Licensed under **GPL-3.0-or-later** (`LICENSE`). See `THIRD_PARTY_NOTICES.md` for font credits.

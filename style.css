@@ -1,0 +1,209 @@
+:root {
+  --ink: #2a1710;
+  --wood-light: #e5b77c;
+  --wood-mid: #c98e52;
+  --wood-dark: #8e5628;
+  --cream: #fff5e1;
+  --holly-red: #d9382e;
+  --holly-green: #3c8c4a;
+  --font-display: 'Fredoka', 'Comic Sans MS', 'Chalkboard SE', system-ui, sans-serif;
+  --font-hand: 'Patrick Hand', 'Comic Sans MS', 'Chalkboard SE', cursive, sans-serif;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: #3a1f16;
+  font-family: var(--font-display);
+  touch-action: none;
+}
+
+#workshop {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: default;
+}
+
+#workshop.can-grab {
+  cursor: grab;
+}
+
+#workshop.grabbing {
+  cursor: grabbing;
+}
+
+.hud {
+  position: fixed;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(14px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  gap: 8px;
+  z-index: 10;
+  pointer-events: none;
+}
+
+.wood-btn {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 13px;
+  border: 3px solid var(--ink);
+  border-radius: 14px;
+  background: linear-gradient(180deg, #f3cd94 0%, var(--wood-light) 48%, var(--wood-mid) 100%);
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  box-shadow: 0 4px 0 var(--ink), inset 0 2px 0 rgba(255, 255, 255, 0.45);
+  cursor: pointer;
+  transition: transform 0.08s ease, box-shadow 0.08s ease, filter 0.12s ease;
+}
+
+.wood-btn:hover {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+  box-shadow: 0 5px 0 var(--ink), inset 0 2px 0 rgba(255, 255, 255, 0.55);
+}
+
+.wood-btn:active {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 var(--ink), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.wood-btn.active {
+  background: linear-gradient(180deg, #9de08f 0%, #63b963 55%, #46964b 100%);
+  color: #182b15;
+}
+
+.btn-svg {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  display: block;
+}
+
+.hint {
+  position: fixed;
+  left: max(20px, env(safe-area-inset-left));
+  bottom: max(18px, env(safe-area-inset-bottom));
+  z-index: 9;
+  pointer-events: none;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 2.5px dashed rgba(42, 23, 16, 0.55);
+  background: rgba(255, 245, 225, 0.88);
+  color: var(--ink);
+  font-family: var(--font-hand);
+  font-size: 18px;
+  letter-spacing: 0.02em;
+  transform: rotate(-1.5deg);
+  box-shadow: 0 3px 0 rgba(42, 23, 16, 0.22);
+  transition: opacity 0.6s ease, transform 0.6s ease;
+  animation: hint-bob 2.6s ease-in-out infinite;
+}
+
+.hint.hidden {
+  opacity: 0;
+  transform: translateY(10px) rotate(-1.5deg);
+  animation: none;
+}
+
+@keyframes hint-bob {
+  0%, 100% { transform: translateY(0) rotate(-1.5deg); }
+  50% { transform: translateY(-4px) rotate(-0.5deg); }
+}
+
+/* Portrait / narrow mobile layout */
+@media (max-width: 720px) {
+  .hud {
+    left: max(8px, env(safe-area-inset-left));
+    right: max(8px, env(safe-area-inset-right));
+    bottom: max(10px, env(safe-area-inset-bottom));
+    justify-content: center;
+    gap: 6px;
+  }
+
+  .wood-btn {
+    flex: 1 1 0;
+    max-width: 120px;
+    min-height: 40px;
+    padding: 6px 8px;
+    border-width: 2.5px;
+    border-radius: 12px;
+    font-size: 12px;
+    gap: 4px;
+    box-shadow: 0 3px 0 var(--ink), inset 0 2px 0 rgba(255, 255, 255, 0.45);
+  }
+
+  .btn-svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .hint {
+    left: 50%;
+    bottom: calc(64px + env(safe-area-inset-bottom));
+    transform: translateX(-50%) rotate(-1deg);
+    font-size: 16px;
+    white-space: nowrap;
+    animation: hint-bob-mobile 2.6s ease-in-out infinite;
+  }
+
+  .hint.hidden {
+    transform: translateX(-50%) translateY(10px) rotate(-1deg);
+  }
+}
+
+@keyframes hint-bob-mobile {
+  0%, 100% { transform: translateX(-50%) translateY(0) rotate(-1deg); }
+  50% { transform: translateX(-50%) translateY(-4px) rotate(-0.3deg); }
+}
+
+/* Short landscape phones */
+@media (max-height: 460px) and (orientation: landscape) {
+  .hud {
+    right: max(10px, env(safe-area-inset-right));
+    bottom: max(6px, env(safe-area-inset-bottom));
+    gap: 6px;
+  }
+
+  .wood-btn {
+    padding: 5px 9px;
+    font-size: 11px;
+    border-width: 2.5px;
+    border-radius: 11px;
+  }
+
+  .btn-svg {
+    width: 15px;
+    height: 15px;
+  }
+
+  .hint {
+    left: max(12px, env(safe-area-inset-left));
+    bottom: max(8px, env(safe-area-inset-bottom));
+    font-size: 14px;
+    padding: 4px 10px;
+  }
+}

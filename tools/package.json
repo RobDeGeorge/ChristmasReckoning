@@ -1,9 +1,0 @@
-{
-  "name": "christmasreckoning-tools",
-  "private": true,
-  "description": "Build-time tools: the headless smoke test. Never shipped to the browser.",
-  "license": "GPL-3.0-or-later",
-  "dependencies": {
-    "puppeteer-core": "25.16.0"
-  }
-}

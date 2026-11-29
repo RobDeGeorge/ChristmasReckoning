@@ -1,0 +1,675 @@
+// Main entry point for 2D Top-Down Isometric Santa's Workshop:
+// Responsive HiDPI canvas (desktop + mobile), 120 Hz 2.5D Verlet ragdoll loop,
+// pinned multi-touch grabbing/whip-throwing/tearing, 3D bowling & ragdoll collisions,
+// isometric depth-sorted rendering, and HUD controls.
+
+import {
+  SUB,
+  clamp,
+  isoToScreen,
+  screenToIsoGrabTarget,
+  clampPointVel3D,
+  SwingingSign,
+} from './physics.js';
+import { EffectsManager } from './blood.js';
+import { WorkshopAudio } from './audio.js';
+import { Elf } from './elf.js';
+import { WorkshopScene } from './scene.js';
+
+const BASE_W = 1280;
+const BASE_H = 720;
+const PORTRAIT_W = 560;
+const MAX_ELVES = 18;
+
+const canvas = document.getElementById('workshop');
+const ctx = canvas.getContext('2d');
+const hintEl = document.getElementById('hint');
+const btnSpawn = document.getElementById('btn-spawn');
+const btnMusic = document.getElementById('btn-music');
+const btnSfx = document.getElementById('btn-sfx');
+const btnClean = document.getElementById('btn-clean');
+
+let worldW = BASE_W;
+let worldH = BASE_H;
+let viewScale = 1;
+let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+const scene = new WorkshopScene();
+const sign = new SwingingSign();
+const audio = new WorkshopAudio();
+const fx = new EffectsManager(worldW, worldH, sign.w, sign.h);
+
+let elves = [];
+let scares = [];
+let layout = scene.getLayout(worldW, worldH);
+let spawnTimer = 0;
+let hasEverGrabbed = false;
+
+// Active pointer grabs: pointerId -> { e, i, x, y, z, tx, ty, tz, lastScrX, lastScrY, scrVx, scrVy }
+const grabs = new Map();
+
+function targetAliveCount() {
+  return layout.isCompact ? 5 : 7;
+}
+
+function syncHudLabels() {
+  const narrow = window.innerWidth <= 720;
+  btnSpawn.querySelector('.btn-label').textContent = narrow ? 'Elves' : 'More Elves';
+  btnMusic.querySelector('.btn-label').textContent = narrow
+    ? 'Tune'
+    : (audio.musicEnabled ? 'Tune: On' : 'Tune: Off');
+  btnSfx.querySelector('.btn-label').textContent = narrow
+    ? (audio.sfxEnabled ? 'SFX' : 'Muted')
+    : (audio.sfxEnabled ? 'SFX: On' : 'SFX: Off');
+  btnClean.querySelector('.btn-label').textContent = narrow ? 'Tidy' : 'Tidy Up';
+}
+
+function computeViewport() {
+  const vv = window.visualViewport;
+  const vw = Math.round(vv ? vv.width : window.innerWidth);
+  const vh = Math.round(vv ? vv.height : window.innerHeight);
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+  const aspect = vw / Math.max(1, vh);
+  if (aspect < 1.05) {
+    worldW = PORTRAIT_W;
+    viewScale = vw / worldW;
+    worldH = Math.max(760, vh / viewScale);
+  } else if (aspect >= BASE_W / BASE_H) {
+    viewScale = vh / BASE_H;
+    worldH = BASE_H;
+    worldW = vw / viewScale;
+  } else {
+    viewScale = vw / BASE_W;
+    worldW = BASE_W;
+    worldH = vh / viewScale;
+  }
+
+  canvas.width = Math.round(vw * dpr);
+  canvas.height = Math.round(vh * dpr);
+  layout = scene.getLayout(worldW, worldH);
+  sign.setAnchor(layout.signRestX, layout.signRestY, layout.signW, layout.signH);
+  fx.resize(worldW, worldH, layout.signW, layout.signH);
+  syncHudLabels();
+
+  // Keep existing elves cleanly inside the 3D isometric room bounds
+  const { roomW, roomD, roomH } = layout.iso;
+  for (const e of elves) {
+    e.x = clamp(e.x, layout.walkBounds.minX, layout.walkBounds.maxX);
+    e.y = clamp(e.y, layout.walkBounds.minY, layout.walkBounds.maxY);
+    for (const pt of e.p) {
+      if (pt.impaledOn) {
+        pt.impaledOn = null;
+        pt.pin = false;
+      }
+      pt.x = clamp(pt.x, pt.r + 6, roomW - pt.r - 6);
+      pt.y = clamp(pt.y, pt.r + 6, roomD - pt.r - 6);
+      pt.z = clamp(pt.z, pt.r, roomH - pt.r);
+      pt.px = pt.x; pt.py = pt.y; pt.pz = pt.z;
+    }
+    e.hasImpaledPoint = false;
+  }
+}
+
+function clientToWorld(clientX, clientY) {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: (clientX - rect.left) / viewScale,
+    y: (clientY - rect.top) / viewScale,
+  };
+}
+
+// Compute natural hoverZ for a screen pointer so dragging directly onto the sawblade,
+// fireplace, or candy-cane spikes connects effortlessly, while dragging over open floor
+// lifts the elf nicely so their feet dangle above the floorboards!
+function computeGrabTarget3D(mx, my, r) {
+  const { iso, sawblade, fireplace, spikes } = layout;
+  let hoverZ = 52;
+
+  // Snap hover height smoothly when cursor is near the spinning Toy Saw!
+  const sawScr = isoToScreen(iso, sawblade.x, sawblade.y, sawblade.z);
+  if (Math.hypot(mx - sawScr.sx, my - sawScr.sy) < 76) {
+    hoverZ = sawblade.z + 4;
+  } else {
+    // Near the roaring Fireplace hearth!
+    const fpScr = isoToScreen(iso, fireplace.centerX, fireplace.centerY, fireplace.centerZ);
+    if (Math.hypot(mx - fpScr.sx, my - fpScr.sy) < 82) {
+      hoverZ = fireplace.centerZ;
+    } else {
+      // Near the Candy-Cane Spikes!
+      for (const sp of spikes) {
+        const spScr = isoToScreen(iso, sp.x, sp.y, sp.tipZ);
+        if (Math.hypot(mx - spScr.sx, my - spScr.sy) < 58) {
+          hoverZ = sp.tipZ;
+          break;
+        }
+      }
+    }
+  }
+
+  return screenToIsoGrabTarget(iso, mx, my, hoverZ, r);
+}
+
+function handleElfDeath(deadElf) {
+  scene.addCasualty(audio);
+  scares.push({ x: deadElf.p[2].x, y: deadElf.p[2].y, t: 2.8 });
+  for (const other of elves) {
+    if (other !== deadElf && other.alive) {
+      const dist = Math.hypot(other.centerX - deadElf.centerX, other.centerY - deadElf.centerY);
+      if (dist < 320) {
+        other.scare(deadElf.centerX, deadElf.centerY, layout.iso, fx, audio);
+      }
+    }
+  }
+}
+
+function spawnInitialElves() {
+  elves = [];
+  scares = [];
+  const count = targetAliveCount();
+  const wb = layout.walkBounds;
+  for (let i = 0; i < count; i++) {
+    const a = (i / count) * Math.PI * 2 + Math.random() * 0.6;
+    const rad = 55 + Math.random() * 110;
+    const cx = (wb.minX + wb.maxX) * 0.52;
+    const cy = (wb.minY + wb.maxY) * 0.52;
+    const x = clamp(cx + Math.cos(a) * rad, wb.minX + 12, wb.maxX - 12);
+    const y = clamp(cy + Math.sin(a) * rad, wb.minY + 12, wb.maxY - 12);
+    elves.push(new Elf(x, y));
+  }
+}
+
+function spawnElfFromDoor(ringBell = true) {
+  if (elves.length >= MAX_ELVES) {
+    const oldestDeadIdx = elves.findIndex((e) => e.dead && e.held === 0);
+    if (oldestDeadIdx !== -1) {
+      elves.splice(oldestDeadIdx, 1);
+    } else {
+      return;
+    }
+  }
+
+  scene.triggerDoor();
+  if (ringBell) audio.playBell();
+
+  const { door } = layout;
+  const elf = new Elf(door.spawnX, door.spawnY, {
+    heading: Math.PI * 0.5 + (Math.random() - 0.5) * 0.6,
+    spawnDrop: true,
+    zOffset: 10,
+    vx: (Math.random() - 0.5) * 140,
+    vy: 240 + Math.random() * 130,
+    vz: 260 + Math.random() * 120,
+  });
+  fx.emitDust3D(door.spawnX, door.spawnY, 24, 8, '#fff5e1');
+  const scr = isoToScreen(layout.iso, elf.head.x, elf.head.y, elf.head.z);
+  fx.addSpeechPopup(scr.sx, scr.sy - 42, 'Hiya!', false, elf.head);
+  elves.push(elf);
+}
+
+// ---- 3D Elf-to-Elf Bowling & Ragdoll Body-Part Collisions (120 Hz!) ----
+function collideElves() {
+  const { iso } = layout;
+  for (const A of elves) {
+    if (A.state !== 'rag') continue;
+    const h = A.p[2];
+    const vx = (h.x - h.px) / SUB;
+    const vy = (h.y - h.py) / SUB;
+    const vz = (h.z - h.pz) / SUB;
+    const sp = Math.hypot(vx, vy, vz);
+
+    // Phase 1: Fast flying/thrown elves bowl over standing elves in 3D!
+    if (sp > 480) {
+      for (const B of elves) {
+        if (B === A || B.state === 'rag') continue;
+        const mx = (B.p[1].x + B.p[2].x) * 0.5;
+        const my = (B.p[1].y + B.p[2].y) * 0.5;
+        const mz = (B.p[1].z + B.p[2].z) * 0.5;
+        const reach = 0.42 * B.L;
+        if (
+          Math.hypot(h.x - mx, h.y - my, h.z - mz) > reach &&
+          Math.hypot(A.p[0].x - mx, A.p[0].y - my, A.p[0].z - mz) > reach
+        ) {
+          continue;
+        }
+        B.toRag(vx * 0.8, vy * 0.8, Math.max(220, vz * 0.5 + 240));
+        const dmg = (sp - 340) * 0.028;
+        B.hurt(dmg, 'head', B.p[1], vx / (sp || 1), vy / (sp || 1), 0.4, iso, fx, audio, handleElfDeath, {
+          popupText: 'BONK!',
+        });
+        A.hurt(dmg * 0.45, 'torso', A.p[2], -vx / (sp || 1), -vy / (sp || 1), 0.3, iso, fx, audio, handleElfDeath, {
+          silentSplat: true,
+          noPopup: true,
+        });
+        for (const pt of A.p) {
+          if (pt.pin) continue;
+          pt.px = pt.x - (pt.x - pt.px) * 0.65;
+          pt.py = pt.y - (pt.y - pt.py) * 0.65;
+          pt.pz = pt.z - (pt.z - pt.pz) * 0.65;
+        }
+        fx.addShake(4);
+        scares.push({ x: mx, y: my, t: 1.6 });
+      }
+    }
+
+    // Phase 2: 3D ragdoll-vs-ragdoll sphere separation & high-speed collisions
+    for (const B of elves) {
+      if (B.id <= A.id || B.state !== 'rag') continue;
+      for (let i = 0; i < 3; i++) {
+        for (let j = 0; j < 3; j++) {
+          const a = A.p[i];
+          const b = B.p[j];
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const dz = b.z - a.z;
+          const min = a.r + b.r;
+          const d2 = dx * dx + dy * dy + dz * dz;
+          if (d2 >= min * min || d2 < 1e-6) continue;
+
+          const d = Math.sqrt(d2);
+          const wa = a.pin ? 0 : 1;
+          const wb = b.pin ? 0 : 1;
+          if (wa + wb === 0) continue;
+
+          const k = (min - d) / d / (wa + wb);
+          const rel = Math.hypot(
+            (a.x - a.px) - (b.x - b.px),
+            (a.y - a.py) - (b.y - b.py),
+            (a.z - a.pz) - (b.z - b.pz)
+          ) / SUB;
+
+          a.x -= dx * k * wa; a.y -= dy * k * wa; a.z -= dz * k * wa;
+          b.x += dx * k * wb; b.y += dy * k * wb; b.z += dz * k * wb;
+
+          if (rel > 860 && a.hit <= 0 && b.hit <= 0) {
+            a.hit = b.hit = 0.2;
+            const dmg = (rel - 860) * 0.024;
+            A.hurt(dmg, 'head', a, -dx / d, -dy / d, -dz / d, iso, fx, audio, handleElfDeath, { popupText: 'WHAM!' });
+            B.hurt(dmg, 'head', b, dx / d, dy / d, dz / d, iso, fx, audio, handleElfDeath, {
+              silentSplat: true,
+              noPopup: true,
+            });
+          }
+        }
+      }
+    }
+  }
+}
+
+// ---- Pointer Input (Mouse & Multi-Touch Pinned 2.5D Grabbing) ----
+function nearestPoint(wx, wy, isTouch = false, excludeSet = null) {
+  let best = null;
+  let bestDist = isTouch ? Math.max(62, 44 / Math.max(0.35, viewScale)) : 38;
+  // Sort front-to-back so foreground elves win clicks over background elves!
+  const sorted = elves.slice().sort((a, b) => b.isoDepth - a.isoDepth);
+  for (const e of sorted) {
+    if (e.alpha < 0.5) continue;
+    for (let i = 0; i < e.p.length; i++) {
+      if (excludeSet && excludeSet.has(e.p[i])) continue;
+      const pt = e.p[i];
+      const scr = isoToScreen(layout.iso, pt.x, pt.y, pt.z);
+      const d = Math.hypot(scr.sx - wx, scr.sy - wy) - pt.r * 0.7;
+      if (d < bestDist) {
+        bestDist = d;
+        best = { e, i };
+      }
+    }
+  }
+  return best;
+}
+
+function onPointerDown(ev) {
+  audio.unlock();
+  const isTouch = ev.pointerType === 'touch';
+  const pos = clientToWorld(ev.clientX, ev.clientY);
+
+  const heldPts = new Set();
+  for (const gr of grabs.values()) heldPts.add(gr.e.p[gr.i]);
+
+  const hit = nearestPoint(pos.x, pos.y, isTouch, heldPts);
+  if (!hit) return;
+
+  ev.preventDefault();
+  try {
+    canvas.setPointerCapture(ev.pointerId);
+  } catch {}
+
+  const { e, i } = hit;
+  e.onGrab(i, layout.iso, fx, audio);
+  const pt = e.p[i];
+  const target = computeGrabTarget3D(pos.x, pos.y, pt.r);
+  grabs.set(ev.pointerId, {
+    e,
+    i,
+    x: pt.x,
+    y: pt.y,
+    z: pt.z,
+    tx: target.x,
+    ty: target.y,
+    tz: target.z,
+    lastScrX: pos.x,
+    lastScrY: pos.y,
+    lastTime: performance.now(),
+    scrVy: 0,
+  });
+
+  canvas.classList.remove('can-grab');
+  canvas.classList.add('grabbing');
+
+  if (!hasEverGrabbed) {
+    hasEverGrabbed = true;
+    hintEl.classList.add('hidden');
+  }
+}
+
+function onPointerMove(ev) {
+  const pos = clientToWorld(ev.clientX, ev.clientY);
+  const gr = grabs.get(ev.pointerId);
+  if (gr) {
+    ev.preventDefault();
+    const now = performance.now();
+    const dtSec = Math.max(0.008, (now - gr.lastTime) * 0.001);
+    gr.scrVy = (pos.y - gr.lastScrY) / dtSec;
+    gr.lastScrX = pos.x;
+    gr.lastScrY = pos.y;
+    gr.lastTime = now;
+
+    const target = computeGrabTarget3D(pos.x, pos.y, gr.e.p[gr.i].r);
+    gr.tx = target.x;
+    gr.ty = target.y;
+    gr.tz = target.z;
+    return;
+  }
+
+  if (ev.pointerType !== 'touch' && grabs.size === 0) {
+    const hover = nearestPoint(pos.x, pos.y, false);
+    canvas.classList.toggle('can-grab', Boolean(hover));
+  }
+}
+
+function releaseGrab(pointerId) {
+  const gr = grabs.get(pointerId);
+  if (!gr) return;
+  grabs.delete(pointerId);
+
+  const e = gr.e;
+  e.held = Math.max(0, e.held - 1);
+
+  let stillHeld = false;
+  for (const other of grabs.values()) {
+    if (other.e === e && other.i === gr.i) stillHeld = true;
+  }
+  const pt = e.p[gr.i];
+  if (!stillHeld && !pt.impaledOn) {
+    pt.pin = false;
+  }
+
+  // If flicked rapidly upward on screen, add crisp upward Z arc so you can lob elves into the swinging sign!
+  const recentMs = performance.now() - gr.lastTime;
+  const upwardLift = recentMs < 90 && gr.scrVy < -350 ? Math.min(950, -gr.scrVy * 0.55) : 0;
+
+  for (const p of e.p) {
+    if (p.pin) continue;
+    if (upwardLift > 0) {
+      p.pz -= upwardLift * SUB;
+    }
+    clampPointVel3D(p);
+  }
+
+  if (grabs.size === 0) {
+    canvas.classList.remove('grabbing');
+  }
+}
+
+function releaseAllGrabs() {
+  for (const id of Array.from(grabs.keys())) {
+    releaseGrab(id);
+  }
+}
+
+function onPointerUp(ev) {
+  if (grabs.has(ev.pointerId)) {
+    releaseGrab(ev.pointerId);
+  }
+}
+
+canvas.addEventListener('pointerdown', onPointerDown, { passive: false });
+window.addEventListener('pointermove', onPointerMove, { passive: false });
+window.addEventListener('pointerup', onPointerUp);
+window.addEventListener('pointercancel', onPointerUp);
+canvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
+canvas.addEventListener('touchstart', (ev) => {
+  audio.unlock();
+  ev.preventDefault();
+}, { passive: false });
+canvas.addEventListener('touchmove', (ev) => {
+  ev.preventDefault();
+}, { passive: false });
+canvas.addEventListener('touchend', () => audio.unlock(), { passive: true });
+window.addEventListener('blur', releaseAllGrabs);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) releaseAllGrabs();
+});
+
+// ---- HUD Controls ----
+btnSpawn.addEventListener('click', () => {
+  audio.unlock();
+  spawnElfFromDoor(true);
+});
+
+btnMusic.addEventListener('click', () => {
+  const next = !audio.musicEnabled;
+  audio.setMusicEnabled(next);
+  btnMusic.classList.toggle('active', next);
+  btnMusic.setAttribute('aria-pressed', String(next));
+  syncHudLabels();
+});
+
+btnSfx.addEventListener('click', () => {
+  const next = !audio.sfxEnabled;
+  audio.setSfxEnabled(next);
+  btnSfx.classList.toggle('active', next);
+  btnSfx.setAttribute('aria-pressed', String(next));
+  const waves = document.getElementById('icon-sfx-waves');
+  const mute = document.getElementById('icon-sfx-mute');
+  if (waves) waves.style.display = next ? '' : 'none';
+  if (mute) mute.style.display = next ? 'none' : '';
+  syncHudLabels();
+});
+
+btnClean.addEventListener('click', () => {
+  audio.unlock();
+  audio.playMop();
+  releaseAllGrabs();
+  fx.clearAll();
+  scene.resetCasualties();
+  spawnInitialElves();
+});
+
+// ---- 120 Hz Physics Substep + Frame Loop ----
+function getEnv() {
+  return {
+    iso: layout.iso,
+    walkBounds: layout.walkBounds,
+    sign,
+    workbench: layout.workbench,
+    fireplace: layout.fireplace,
+    sawblade: layout.sawblade,
+    spikeBox: layout.spikeBox,
+    spikes: layout.spikes,
+  };
+}
+
+function substep(env) {
+  sign.update(SUB);
+
+  // Pull pinned grabbed nodes smoothly toward 3D isometric pointer targets
+  for (const gr of grabs.values()) {
+    const pt = gr.e.p[gr.i];
+    if (pt.impaledOn) {
+      if (Math.hypot(gr.tx - pt.x, gr.ty - pt.y, gr.tz - pt.z) > 42) {
+        gr.e.unimpalePoint(gr.i, fx, audio);
+        pt.pin = true;
+      } else {
+        gr.x = pt.x; gr.y = pt.y; gr.z = pt.z;
+        continue;
+      }
+    }
+    const k = Math.min(1, SUB * 28);
+    gr.x += (gr.tx - gr.x) * k;
+    gr.y += (gr.ty - gr.y) * k;
+    gr.z += (gr.tz - gr.z) * k;
+    pt.px = pt.x; pt.py = pt.y; pt.pz = pt.z;
+    pt.x = gr.x; pt.y = gr.y; pt.z = gr.z;
+  }
+
+  for (const e of elves) {
+    if (e.state === 'rag') {
+      e.stepRag(SUB, env, fx, audio, handleElfDeath);
+    }
+  }
+
+  collideElves();
+}
+
+function render(time) {
+  ctx.save();
+  ctx.setTransform(dpr * viewScale, 0, 0, dpr * viewScale, 0, 0);
+
+  if (fx.screenShake > 0.15) {
+    const sx = (Math.random() - 0.5) * fx.screenShake;
+    const sy = (Math.random() - 0.5) * fx.screenShake;
+    ctx.translate(sx, sy);
+  }
+
+  // 1. Isometric room shell (backdrop, cutaway slab, floorboards, rug, back walls, windows, door, fairy lights)
+  scene.renderRoomShell(ctx, layout, time);
+
+  // 2. Persistent cartoon blood splatters, puddles, drag smears & scorch marks on floor/walls
+  fx.renderRoomSplatters(ctx);
+
+  // 3. Depth-sorted isometric furniture/hazards + elves!
+  // Held elves & high-flying elves render cleanly above foreground furniture.
+  const drawList = scene.getDepthRenderables(layout, time);
+  for (const e of elves) {
+    const boost = e.held > 0 ? 4000 : (e.p[2].z > 120 ? 1800 : 0);
+    drawList.push({
+      depth: e.isoDepth + boost,
+      draw: (c) => e.render(c, layout.iso, time),
+    });
+  }
+  drawList.sort((a, b) => a.depth - b.depth);
+  for (const item of drawList) {
+    item.draw(ctx);
+  }
+
+  // 4. Centerpiece swinging countdown sign hung above the workshop (with its own sticky blood!)
+  scene.renderCountdownSign(ctx, sign, layout.ceilingY, fx.signCanvas, time);
+
+  // 5. Dynamic 3D blood spray, sparks, fire, smoke & comic popups/head-tracking quotes
+  fx.renderParticles(ctx, layout.iso);
+  fx.renderPopups(ctx);
+
+  // 6. Hidden-until-first-kill swinging incident counter plaque
+  scene.renderCasualtyPlaque(ctx, layout.isCompact);
+
+  ctx.restore();
+}
+
+// ---- Boot ----
+computeViewport();
+spawnInitialElves();
+window.addEventListener('resize', computeViewport);
+window.addEventListener('orientationchange', () => setTimeout(computeViewport, 120));
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', computeViewport);
+}
+
+let lastMs = performance.now();
+let acc = 0;
+
+function frame(ms) {
+  const t = ms * 0.001;
+  const dt = Math.min(0.05, Math.max(0, (ms - lastMs) * 0.001));
+  lastMs = ms;
+
+  const env = getEnv();
+  acc += dt;
+  while (acc >= SUB) {
+    substep(env);
+    acc -= SUB;
+  }
+
+  scene.update(dt);
+  for (const e of elves) {
+    e.update(dt, t, env, scares, grabs, fx, audio, handleElfDeath);
+  }
+  for (let i = scares.length - 1; i >= 0; i--) {
+    if ((scares[i].t -= dt) <= 0) scares.splice(i, 1);
+  }
+  fx.update(dt, layout.iso, sign);
+
+  // Fade excess old corpses cleanly
+  const corpses = elves.filter((e) => e.dead && e.held === 0);
+  if (corpses.length > 6) {
+    corpses[0].deadT = Math.max(corpses[0].deadT, 14);
+  }
+  for (const e of corpses) {
+    if (e.deadT > 14) {
+      e.alpha -= dt / 1.5;
+    }
+  }
+  elves = elves.filter((e) => e.alpha > 0 || e.held > 0);
+
+  // Keep the workshop lively with fresh elves popping out of the chute door!
+  const aliveCount = elves.filter((e) => e.alive).length;
+  if (aliveCount < targetAliveCount()) {
+    spawnTimer -= dt;
+    if (spawnTimer <= 0) {
+      spawnElfFromDoor(aliveCount === 0);
+      spawnTimer = 1.6 + Math.random() * 1.8;
+    }
+  } else {
+    spawnTimer = 1.4;
+  }
+
+  render(t);
+  requestAnimationFrame(frame);
+}
+
+requestAnimationFrame(frame);
+
+// Diagnostic hook for automated testing/inspection
+window.__WORKSHOP__ = {
+  getState: () => ({
+    worldW,
+    worldH,
+    viewScale,
+    isCompact: layout.isCompact,
+    elfCount: elves.length,
+    aliveCount: elves.filter((e) => e.alive).length,
+    casualties: scene.casualties,
+    particleCount: fx.particles.length,
+    popupCount: fx.popups.length,
+    signAngle: sign.angle,
+    signDx: sign.dx,
+    layout,
+    elves: elves.map((e) => {
+      const hs = isoToScreen(layout.iso, e.head.x, e.head.y, e.head.z);
+      const cs = isoToScreen(layout.iso, e.centerX, e.centerY, e.centerZ);
+      return {
+        id: e.id,
+        alive: e.alive,
+        state: e.state,
+        hp: Math.round(e.hp),
+        onFire: e.onFire,
+        bleed: e.bleed,
+        x: Math.round(cs.sx),
+        y: Math.round(cs.sy),
+        headX: Math.round(hs.sx),
+        headY: Math.round(hs.sy),
+        cutBones: e.s.filter((b) => b.cut && !b.soft).map((b) => b.kind),
+      };
+    }),
+  }),
+};

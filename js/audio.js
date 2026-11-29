@@ -1,0 +1,427 @@
+// Procedural cartoon sound effects & cozy music-box Christmas tune using Web Audio API.
+
+export class WorkshopAudio {
+  constructor() {
+    this.ctx = null;
+    this.sfxEnabled = true;
+    this.musicEnabled = false;
+    this.musicTimer = null;
+    this.musicStep = 0;
+    this.noiseBuffer = null;
+    this.lastSplatTime = 0;
+    this.lastScreamTime = 0;
+    this.lastSawTime = 0;
+    this.lastSignBonkTime = 0;
+  }
+
+  unlock() {
+    if (!this.ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      this.ctx = new AC();
+      this._createNoiseBuffer();
+    }
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+    // iOS Safari reliably unlocks Web Audio when a silent 1-sample buffer plays inside a touch gesture
+    if (!this._iosUnlocked && this.ctx) {
+      this._iosUnlocked = true;
+      try {
+        const b = this.ctx.createBuffer(1, 1, 22050);
+        const src = this.ctx.createBufferSource();
+        src.buffer = b;
+        src.connect(this.ctx.destination);
+        src.start(0);
+      } catch {}
+    }
+  }
+
+  _createNoiseBuffer() {
+    if (!this.ctx) return;
+    const length = this.ctx.sampleRate * 1.2;
+    const buf = this.ctx.createBuffer(1, length, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    this.noiseBuffer = buf;
+  }
+
+  setSfxEnabled(on) {
+    this.sfxEnabled = on;
+  }
+
+  setMusicEnabled(on) {
+    this.musicEnabled = on;
+    if (on) {
+      this.unlock();
+      this._startMusicLoop();
+    } else {
+      this._stopMusicLoop();
+    }
+  }
+
+  _canPlaySfx() {
+    if (!this.sfxEnabled) return false;
+    this.unlock();
+    return Boolean(this.ctx && this.ctx.state === 'running');
+  }
+
+  // Cute high-pitched squeak when grabbing an elf
+  playGrab() {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    const base = 620 + Math.random() * 240;
+    osc.frequency.setValueAtTime(base, now);
+    osc.frequency.exponentialRampToValueAtTime(base * 1.65, now + 0.085);
+    osc.frequency.exponentialRampToValueAtTime(base * 1.2, now + 0.14);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.16, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.16);
+  }
+
+  // Helium cartoon elf shriek!
+  playScream(panicLevel = 1) {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastScreamTime < 0.12) return;
+    this.lastScreamTime = now;
+
+    const dur = 0.24 + Math.random() * 0.18;
+    const osc = this.ctx.createOscillator();
+    const lfo = this.ctx.createOscillator();
+    const lfoGain = this.ctx.createGain();
+    const gain = this.ctx.createGain();
+
+    osc.type = 'sawtooth';
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 1500;
+    filter.Q.value = 2.4;
+
+    const f0 = 760 + Math.random() * 320 * panicLevel;
+    osc.frequency.setValueAtTime(f0, now);
+    osc.frequency.exponentialRampToValueAtTime(f0 * 1.38, now + dur * 0.35);
+    osc.frequency.exponentialRampToValueAtTime(f0 * 0.85, now + dur);
+
+    lfo.frequency.value = 28 + Math.random() * 14;
+    lfoGain.gain.value = 48;
+    lfo.connect(lfoGain);
+    lfoGain.connect(osc.frequency);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.12, now + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.ctx.destination);
+
+    osc.start(now);
+    lfo.start(now);
+    osc.stop(now + dur + 0.02);
+    lfo.stop(now + dur + 0.02);
+  }
+
+  // Wet meaty cartoon splat
+  playSplat(intensity = 1) {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastSplatTime < 0.045) return;
+    this.lastSplatTime = now;
+
+    const vol = Math.min(1, 0.4 + intensity * 0.6);
+
+    if (this.noiseBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(950 + Math.random() * 450, now);
+      filter.frequency.exponentialRampToValueAtTime(220, now + 0.16);
+      filter.Q.value = 1.6;
+
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.26 * vol, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+
+      src.connect(filter);
+      filter.connect(ng);
+      ng.connect(this.ctx.destination);
+      src.start(now);
+      src.stop(now + 0.18);
+    }
+
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(165 + Math.random() * 45, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.12);
+    g.gain.setValueAtTime(0.28 * vol, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.14);
+  }
+
+  // Snappy bone crunch
+  playCrunch() {
+    if (!this._canPlaySfx() || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    for (let i = 0; i < 2; i++) {
+      const t = now + i * 0.032;
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = 'bandpass';
+      hp.frequency.value = 1800 + Math.random() * 1100;
+      hp.Q.value = 3.2;
+
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.22, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+      src.connect(hp);
+      hp.connect(g);
+      g.connect(this.ctx.destination);
+      src.start(t);
+      src.stop(t + 0.06);
+    }
+  }
+
+  // Dismemberment pop + wet rip
+  playTear() {
+    if (!this._canPlaySfx()) return;
+    this.playCrunch();
+    this.playSplat(1.2);
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(340, now);
+    osc.frequency.exponentialRampToValueAtTime(110, now + 0.1);
+    g.gain.setValueAtTime(0.2, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.12);
+  }
+
+  // Spinning circular sawblade shred
+  playSawHit() {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastSawTime < 0.08) return;
+    this.lastSawTime = now;
+
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.linearRampToValueAtTime(240, now + 0.18);
+    osc.frequency.linearRampToValueAtTime(460, now + 0.28);
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 1200;
+    filter.Q.value = 2.0;
+
+    g.gain.setValueAtTime(0.18, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+
+    osc.connect(filter);
+    filter.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.31);
+
+    this.playSplat(0.9);
+  }
+
+  // Fireplace whoosh & sizzle
+  playFireWhoosh() {
+    if (!this._canPlaySfx() || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'bandpass';
+    lp.frequency.setValueAtTime(320, now);
+    lp.frequency.exponentialRampToValueAtTime(1400, now + 0.12);
+    lp.frequency.exponentialRampToValueAtTime(280, now + 0.42);
+    lp.Q.value = 1.2;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.24, now + 0.06);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.44);
+
+    src.connect(lp);
+    lp.connect(g);
+    g.connect(this.ctx.destination);
+    src.start(now);
+    src.stop(now + 0.45);
+  }
+
+  // Sharp candy-cane impale shing + squelch
+  playImpale() {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(1900, now);
+    osc.frequency.exponentialRampToValueAtTime(680, now + 0.14);
+    g.gain.setValueAtTime(0.16, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.16);
+    this.playSplat(0.8);
+  }
+
+  // Hollow wooden thonk when hitting the hanging countdown sign
+  playSignBonk() {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastSignBonkTime < 0.07) return;
+    this.lastSignBonkTime = now;
+
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(210, now);
+    osc.frequency.exponentialRampToValueAtTime(88, now + 0.13);
+    g.gain.setValueAtTime(0.24, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.15);
+  }
+
+  // Bright North Pole shop bell ding!
+  playBell() {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+    const freqs = [1318.5, 2637.0, 3951.0];
+    freqs.forEach((f, idx) => {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = f;
+      const amp = 0.12 / (idx + 1);
+      g.gain.setValueAtTime(amp, now);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + 0.7 / (idx + 1));
+      osc.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.72);
+    });
+  }
+
+  // Mop clean swoosh
+  playMop() {
+    if (!this._canPlaySfx() || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(450, now);
+    bp.frequency.exponentialRampToValueAtTime(1600, now + 0.22);
+    bp.Q.value = 2.0;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.14, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.ctx.destination);
+    src.start(now);
+    src.stop(now + 0.25);
+  }
+
+  // Cheerful, slightly eerie music-box rendition of "Deck the Halls"
+  _playMusicBoxNote(midi) {
+    if (!this.ctx || this.ctx.state !== 'running' || midi === null) return;
+    const freq = 440 * Math.pow(2, (midi - 69) / 12);
+    const now = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    const overtone = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    const og = this.ctx.createGain();
+
+    osc.type = 'sine';
+    osc.frequency.value = freq;
+    overtone.type = 'sine';
+    overtone.frequency.value = freq * 2.0;
+
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.065, now + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0008, now + 0.55);
+
+    og.gain.setValueAtTime(0.001, now);
+    og.gain.linearRampToValueAtTime(0.018, now + 0.006);
+    og.gain.exponentialRampToValueAtTime(0.0005, now + 0.22);
+
+    osc.connect(g);
+    overtone.connect(og);
+    g.connect(this.ctx.destination);
+    og.connect(this.ctx.destination);
+
+    osc.start(now);
+    overtone.start(now);
+    osc.stop(now + 0.58);
+    overtone.stop(now + 0.25);
+  }
+
+  _startMusicLoop() {
+    this._stopMusicLoop();
+    const melody = [
+      79, null, null, 77, 76, null, 74, null,
+      72, null, 74, null, 76, null, 72, null,
+      74, 76, 77, 74, 76, null, null, 74,
+      72, null, 71, null, 72, null, null, null,
+      79, null, null, 77, 76, null, 74, null,
+      72, null, 74, null, 76, null, 72, null,
+      74, 76, 77, 74, 76, null, null, 74,
+      72, null, 71, null, 72, null, null, null,
+      74, null, null, 76, 77, null, 74, null,
+      76, null, null, 77, 79, null, 74, null,
+      76, 77, 79, null, 81, 83, 84, null,
+      83, null, 81, null, 79, null, null, null,
+      79, null, null, 77, 76, null, 74, null,
+      72, null, 74, null, 76, null, 72, null,
+      81, 81, 81, 81, 79, null, null, 77,
+      76, null, 74, null, 72, null, null, null,
+    ];
+    this.musicTimer = window.setInterval(() => {
+      if (!this.musicEnabled) return;
+      const note = melody[this.musicStep % melody.length];
+      this._playMusicBoxNote(note);
+      this.musicStep++;
+    }, 215);
+  }
+
+  _stopMusicLoop() {
+    if (this.musicTimer !== null) {
+      window.clearInterval(this.musicTimer);
+      this.musicTimer = null;
+    }
+  }
+}
