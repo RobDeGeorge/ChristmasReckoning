@@ -151,6 +151,62 @@ async function drag(x1, y1, x2, y2, steps = 10, delay = 15) {
   await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x2, y: y2, button: 'left', clickCount: 1 });
 }
 
+async function waitFor(predicate, timeoutMs = 1800, intervalMs = 45) {
+  const deadline = Date.now() + timeoutMs;
+  let last = null;
+  while (Date.now() < deadline) {
+    last = await evalJS('window.__WORKSHOP__.getState()');
+    if (predicate(last)) return last;
+    await sleep(intervalMs);
+  }
+  return last;
+}
+
+async function grabElfAndDrag(pickElf, targetX, targetY, opts = {}) {
+  const steps = opts.steps ?? 10;
+  const delay = opts.delay ?? 18;
+  const holdMs = opts.holdMs ?? 0;
+  const release = opts.release ?? true;
+
+  let grabbed = false;
+  let startX = 0;
+  let startY = 0;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const st = await evalJS('window.__WORKSHOP__.getState()');
+    const sc = st.viewScale;
+    const elf = pickElf(st);
+    assert(elf, 'expected an elf to grab');
+    startX = elf.headX * sc;
+    startY = elf.headY * sc;
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: startX, y: startY });
+    await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: startX, y: startY, button: 'left', clickCount: 1 });
+    await sleep(30);
+    const afterDown = await evalJS('window.__WORKSHOP__.getState()');
+    if (afterDown.grabCount > 0) {
+      grabbed = true;
+      break;
+    }
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: startX, y: startY, button: 'left', clickCount: 1 });
+    await sleep(40);
+  }
+  assert(grabbed, 'expected pointerdown to grab an elf');
+
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    await cdp('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      x: startX + (targetX - startX) * t,
+      y: startY + (targetY - startY) * t,
+      buttons: 1,
+    });
+    await sleep(delay);
+  }
+  if (holdMs > 0) await sleep(holdMs);
+  if (release) {
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: targetX, y: targetY, button: 'left', clickCount: 1 });
+  }
+}
+
 try {
   await cdp('Page.enable');
   await cdp('Runtime.enable');
@@ -170,51 +226,39 @@ try {
   const sc = s0.viewScale;
   const fp = s0.layout.fireplace;
   const fpScr = isoProj(s0.layout.iso, fp.centerX, fp.centerY, fp.centerZ);
-  await drag(s0.elves[0].x * sc, s0.elves[0].y * sc, fpScr.sx * sc, fpScr.sy * sc, 10, 16);
-  await sleep(220);
-
-  const sMid = await evalJS('window.__WORKSHOP__.getState()');
+  await grabElfAndDrag((s) => s.elves.find((e) => e.alive && e.overFloor) || s.elves[0], fpScr.sx * sc, fpScr.sy * sc, { holdMs: 60 });
+  const sMid = await waitFor((s) => s.elves.some((e) => e.onFire), 1500);
   assert(sMid.elves.some((e) => e.onFire), 'expected an elf to ignite in the fireplace');
 
   const saw = sMid.layout.sawblade;
   const sawScr = isoProj(sMid.layout.iso, saw.x, saw.y, saw.z);
-  const sawElf = sMid.elves.find((e) => e.alive && !e.onFire) || sMid.elves[1];
-  await drag(sawElf.x * sc, sawElf.y * sc, sawScr.sx * sc, sawScr.sy * sc, 10, 16);
-  await sleep(220);
+  await grabElfAndDrag((s) => s.elves.find((e) => e.alive && !e.onFire && e.overFloor) || s.elves[0], sawScr.sx * sc, sawScr.sy * sc, { holdMs: 50 });
+  await sleep(160);
 
   // Drag an elf into the Electrified Christmas Tree!
-  const sTree0 = await evalJS('window.__WORKSHOP__.getState()');
-  const tree = sTree0.layout.tree;
-  const treeScr = isoProj(sTree0.layout.iso, tree.x, tree.y, tree.centerZ);
-  const treeElf = sTree0.elves.find((e) => e.alive && !e.onFire) || sTree0.elves[2];
-  await drag(treeElf.x * sc, treeElf.y * sc, treeScr.sx * sc, treeScr.sy * sc, 10, 16);
-  await sleep(80);
-  const sTree1 = await evalJS('window.__WORKSHOP__.getState()');
+  const tree = sMid.layout.tree;
+  const treeScr = isoProj(sMid.layout.iso, tree.x, tree.y, tree.centerZ);
+  await grabElfAndDrag(
+    (s) => s.elves.find((e) => e.alive && !e.onFire && e.overFloor) || s.elves[0],
+    treeScr.sx * sc,
+    treeScr.sy * sc,
+    { holdMs: 80 }
+  );
+  const sTree1 = await waitFor((s) => s.treeShock > 0 || s.elves.some((e) => e.shockTimer > 0), 1500);
   assert(sTree1.treeShock > 0 || sTree1.elves.some((e) => e.shockTimer > 0), 'expected Christmas tree to shock elf');
   await shot('desktop-shock');
-  await sleep(200);
+  await sleep(160);
 
-  // Drag an elf onto the Toy Crusher Press (hold briefly over anvil bed so it doesn't fling past)!
-  const sPress0 = await evalJS('window.__WORKSHOP__.getState()');
-  const press = sPress0.layout.press;
-  const pressScr = isoProj(sPress0.layout.iso, press.centerX, press.centerY, press.bedZ + 20);
-  const pressElf = sPress0.elves.find((e) => e.alive && !e.onFire && e.shockTimer === 0 && e.overFloor) || sPress0.elves[3];
-  await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pressElf.x * sc, y: pressElf.y * sc });
-  await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: pressElf.x * sc, y: pressElf.y * sc, button: 'left', clickCount: 1 });
-  for (let i = 1; i <= 10; i++) {
-    const t = i / 10;
-    await cdp('Input.dispatchMouseEvent', {
-      type: 'mouseMoved',
-      x: pressElf.x * sc + (pressScr.sx * sc - pressElf.x * sc) * t,
-      y: pressElf.y * sc + (pressScr.sy * sc - pressElf.y * sc) * t,
-      buttons: 1,
-    });
-    await sleep(16);
-  }
-  await sleep(90);
-  await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pressScr.sx * sc, y: pressScr.sy * sc, button: 'left', clickCount: 1 });
-  await sleep(220);
-  const sPress1 = await evalJS('window.__WORKSHOP__.getState()');
+  // Drag an elf onto the Toy Crusher Press!
+  const press = sMid.layout.press;
+  const pressScr = isoProj(sMid.layout.iso, press.centerX, press.centerY, press.bedZ + 20);
+  await grabElfAndDrag(
+    (s) => s.elves.find((e) => e.alive && !e.onFire && e.shockTimer === 0 && e.overFloor) || s.elves.find((e) => e.overFloor) || s.elves[0],
+    pressScr.sx * sc,
+    pressScr.sy * sc,
+    { holdMs: 120 }
+  );
+  const sPress1 = await waitFor((s) => s.pressState !== 'idle' || s.elves.some((e) => e.crushedFlat), 1800);
   assert(
     sPress1.pressState !== 'idle' || sPress1.elves.some((e) => e.crushedFlat),
     `expected Toy Crusher Press to slam elf, state=${sPress1.pressState}`
@@ -222,42 +266,40 @@ try {
   await shot('desktop-press');
 
   // Throw an elf out the Back-Left Window!
-  const sWin0 = await evalJS('window.__WORKSHOP__.getState()');
-  const leftWin = sWin0.layout.windows.find((w) => w.id === 'left');
-  const winScr = isoProj(sWin0.layout.iso, 0, (leftWin.a0 + leftWin.a1) * 0.5, (leftWin.z0 + leftWin.z1) * 0.5);
-  const winElf = sWin0.elves.find((e) => e.alive && e.overFloor) || sWin0.elves[0];
-  await drag(winElf.x * sc, winElf.y * sc, winScr.sx * sc, winScr.sy * sc, 6, 12);
-  await sleep(160);
-  const sWin1 = await evalJS('window.__WORKSHOP__.getState()');
+  const leftWin = sMid.layout.windows.find((w) => w.id === 'left');
+  const winScr = isoProj(sMid.layout.iso, 0, (leftWin.a0 + leftWin.a1) * 0.5, (leftWin.z0 + leftWin.z1) * 0.5);
+  await grabElfAndDrag(
+    (s) => s.elves.find((e) => e.alive && !e.impaled && e.overFloor && e.x > winScr.sx + 70) ||
+      s.elves.find((e) => !e.impaled && e.overFloor) ||
+      s.elves[0],
+    winScr.sx * sc,
+    winScr.sy * sc,
+    { steps: 7, delay: 14 }
+  );
+  const sWin1 = await waitFor((s) => s.windows.find((w) => w.id === 'left').broken, 1500);
   assert(sWin1.windows.find((w) => w.id === 'left').broken, 'expected left window to shatter when elf thrown through it');
   await shot('desktop-window');
 
   // Lift an elf out into the 2.5D Isometric Void (open front-right cutaway edge) and drop them!
-  const sVoid0 = await evalJS('window.__WORKSHOP__.getState()');
-  const voidElf = sVoid0.elves.find((e) => e.alive && e.overFloor && e.y > 320) ||
-    sVoid0.elves.find((e) => e.alive && e.overFloor) ||
-    sVoid0.elves[0];
-  const voidTargetX = 960;
+  const voidTargetX = 980;
   const voidTargetY = 630;
-  await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: voidElf.x * sc, y: voidElf.y * sc });
-  await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: voidElf.x * sc, y: voidElf.y * sc, button: 'left', clickCount: 1 });
-  for (let i = 1; i <= 10; i++) {
-    const t = i / 10;
-    await cdp('Input.dispatchMouseEvent', {
-      type: 'mouseMoved',
-      x: voidElf.x * sc + (voidTargetX - voidElf.x * sc) * t,
-      y: voidElf.y * sc + (voidTargetY - voidElf.y * sc) * t,
-      buttons: 1,
-    });
-    await sleep(16);
-  }
-  await sleep(120);
-  const sVoidHeld = await evalJS('window.__WORKSHOP__.getState()');
+  await grabElfAndDrag(
+    (s) => s.elves.find((e) => e.alive && !e.impaled && e.overFloor && e.y > 300) ||
+      s.elves.find((e) => e.alive && !e.impaled && e.overFloor) ||
+      s.elves.find((e) => !e.impaled && e.overFloor) ||
+      s.elves[0],
+    voidTargetX,
+    voidTargetY,
+    { steps: 10, delay: 18, release: false }
+  );
+  const sVoidHeld = await waitFor((s) => s.elves.some((e) => !e.overFloor), 1800);
   assert(sVoidHeld.elves.some((e) => !e.overFloor), 'expected elf to be lifted out into the 2.5D isometric void');
   await shot('desktop-void-lift');
   await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: voidTargetX, y: voidTargetY, button: 'left', clickCount: 1 });
-  await sleep(320);
-  const sVoidDrop = await evalJS('window.__WORKSHOP__.getState()');
+  const sVoidDrop = await waitFor(
+    (s) => s.elves.some((e) => e.voidFalling || e.z < -30) || s.casualties > sVoidHeld.casualties,
+    1800
+  );
   assert(
     sVoidDrop.elves.some((e) => e.voidFalling || e.z < -30) || sVoidDrop.casualties > sVoidHeld.casualties,
     'expected elf dropped in the void to plummet downward'

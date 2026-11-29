@@ -553,15 +553,15 @@ function releaseGrab(pointerId) {
   }
 
   if (windowThrow) {
-    const outSpd = Math.min(920, Math.max(480, Math.hypot(gr.scrVx, gr.scrVy) * 0.65));
+    const outSpd = Math.min(960, Math.max(540, Math.hypot(gr.scrVx, gr.scrVy) * 0.72));
     const midA = (windowThrow.a0 + windowThrow.a1) * 0.5;
     const midZ = (windowThrow.z0 + windowThrow.z1) * 0.5;
     for (const p of e.p) {
       if (p.pin) continue;
       if (windowThrow.wall === 'left') {
-        setPointVel3D(p, -outSpd, (midA - p.y) * 2.5, Math.max(120, (midZ - p.z) * 2.5 + 160));
+        setPointVel3D(p, -outSpd, (midA - p.y) * 2.8, Math.max(180, (midZ - p.z) * 2.8 + 190));
       } else {
-        setPointVel3D(p, (midA - p.x) * 2.5, -outSpd, Math.max(120, (midZ - p.z) * 2.5 + 160));
+        setPointVel3D(p, (midA - p.x) * 2.8, -outSpd, Math.max(180, (midZ - p.z) * 2.8 + 190));
       }
     }
   } else {
@@ -855,6 +855,7 @@ window.__WORKSHOP__ = {
     elfCount: elves.length,
     aliveCount: elves.filter((e) => e.alive).length,
     casualties: scene.casualties,
+    grabCount: grabs.size,
     particleCount: fx.particles.length,
     popupCount: fx.popups.length,
     signAngle: sign.angle,
@@ -874,6 +875,7 @@ window.__WORKSHOP__ = {
         windowExited: e.windowExited,
         voidFalling: e.voidFalling,
         overFloor: e.isOverFloor(layout.iso),
+        impaled: e.hasImpaledPoint,
         bleed: e.bleed,
         z: Math.round(e.p[2].z),
         x: Math.round(cs.sx),
