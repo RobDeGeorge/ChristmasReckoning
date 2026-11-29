@@ -71,8 +71,13 @@ function computeViewport() {
   dpr = Math.min(window.devicePixelRatio || 1, 2);
 
   // When compressed too small for both the workshop diorama and a crisp countdown,
-  // prioritize the centerpiece swinging countdown sign!
-  const counterOnly = vw < 300 || vh < 300 || (vw < 380 && vh < 380);
+  // prioritize the centerpiece swinging countdown sign (while keeping landscape phones
+  // with browser toolbars — e.g. 667x260 or 844x285 — in full workshop mode!).
+  const counterOnly =
+    vw < 280 ||
+    vh < 210 ||
+    (vw < 380 && vh < 380) ||
+    (vw < 500 && vh < 290);
   document.body.classList.toggle('counter-only', counterOnly);
 
   let hudBottomWorld = 32;

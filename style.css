@@ -272,6 +272,37 @@ body.counter-only .hint {
   }
 }
 
+/* Very short landscape phones (with mobile browser bars visible, ~210px-320px tall) */
+@media (max-height: 320px) and (orientation: landscape) {
+  .hud {
+    right: max(8px, env(safe-area-inset-right));
+    bottom: max(6px, env(safe-area-inset-bottom));
+    gap: 4px;
+  }
+
+  .wood-btn {
+    min-height: 28px;
+    padding: 4px 7px;
+    font-size: 10.5px;
+    gap: 3px;
+    border-width: 2px;
+    border-radius: 9px;
+    box-shadow: 0 2px 0 var(--ink), inset 0 1.5px 0 rgba(255, 255, 255, 0.45);
+  }
+
+  .btn-svg {
+    width: 13px;
+    height: 13px;
+  }
+
+  .hint {
+    left: max(8px, env(safe-area-inset-left));
+    bottom: max(6px, env(safe-area-inset-bottom));
+    font-size: 12px;
+    padding: 3px 8px;
+  }
+}
+
 /* Narrow short landscape windows where side-by-side hint + HUD would collide */
 @media (max-height: 480px) and (max-width: 560px) and (orientation: landscape) {
   .hint {
