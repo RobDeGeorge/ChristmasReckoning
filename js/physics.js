@@ -47,14 +47,21 @@ export function screenToIsoFloor(iso, sx, sy, z = 0) {
   };
 }
 
-// Convert screen pointer (mx, my) into a 3D target (tx, ty, tz) inside the room.
-// Keeps the grabbed point pixel-aligned with (mx, my) both over the floor AND up the back walls / sign!
+// Convert screen pointer (mx, my) into a 3D target (tx, ty, tz) in the room OR the surrounding 2.5D void.
+// Keeps the grabbed point pixel-aligned with (mx, my) everywhere: over the floorboards, up the back walls
+// & hanging sign, and lifted freely out past the cutaway edges into the starry isometric void!
 export function screenToIsoGrabTarget(iso, mx, my, hoverZ, r) {
-  const raw = screenToIsoFloor(iso, mx, my, hoverZ);
-  const tx = clamp(raw.x, r + 6, iso.roomW - r - 6);
-  const ty = clamp(raw.y, r + 6, iso.roomD - r - 6);
-  const floorSy = iso.originY + (tx + ty) * iso.isoY;
-  const tz = clamp(floorSy - my, r, iso.roomH - r);
+  const m = r + 6;
+  const A = (mx - iso.originX) / iso.isoX; // x - y (fixed for pixel alignment with mx)
+  const maxLeft = iso.roomD + 12 - m;
+  const maxRight = iso.roomW + 12 - m;
+  const clampedAbsA = A < 0 ? Math.min(-A, maxLeft) : Math.min(A, maxRight);
+  const minB = 2 * m + clampedAbsA;
+  const zForWall = iso.originY + minB * iso.isoY - my;
+  const tz = clamp(Math.max(hoverZ, zForWall), r, iso.roomH + 260);
+  const B = (my + tz - iso.originY) / iso.isoY; // x + y
+  const tx = 0.5 * (A + B);
+  const ty = 0.5 * (B - A);
   return { x: tx, y: ty, z: tz };
 }
 

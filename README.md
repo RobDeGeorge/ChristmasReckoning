@@ -10,6 +10,9 @@
   - **Roaring Stone Fireplace**: Toss elves into the hearth to ignite them (leaving charred scorch marks across the floorboards).
   - **Spinning Toy Saw**: Drag or fling elves onto the workbench's circular sawblade for sparks, comic `BZZZT!` popups, and limb dismemberment.
   - **Candy-Cane Spikes (`POINTY!`)**: Skewer flying elves onto sharpened peppermint spikes—pull them off, or yank a limb to tear them apart.
+  - **Toy Crusher Press (`CRUSH!`)**: Drop or fling elves onto the hydraulic anvil bed in the top-right corner to arm and slam the heavy spring-loaded ram down for a comic `SQUISH!` / `SMUSH!`.
+  - **High-Voltage Christmas Tree**: Shove elves into the corner tree's sketchy wiring for crackling lightning arcs, cartoon X-ray skeleton flashes, and `1000V!` electrocution.
+  - **Breakable Windows & 2.5D Isometric Void**: Hurl elves straight through either frosted back window to shatter the glass into the starry night sky behind the workshop, or lift and dangle elves right off the cutaway edges into the surrounding 2.5D isometric void.
 - **Comic book flair & procedural Web Audio**: Head-tracking speech bubbles, punchy comic onomatopoeia (`BONK!`, `SPLAT!`, `CRUNCH!`, `WHAM!`, `RIP!`, `POP!`, `BZZZT!`, `CRISPY!`, `SKEWERED!`), persistent isometric floor/wall/sign blood splatters, a hidden-until-first-kill swinging **Workshop Incidents** counter, procedural sound effects, and an optional music-box *Deck the Halls* toggle.
 - **Desktop & mobile ready**: Responsive portrait and landscape phone layouts, generous touch targets, and **2-finger multi-touch** support so you can grab two limbs on a touchscreen and pull them apart.
 

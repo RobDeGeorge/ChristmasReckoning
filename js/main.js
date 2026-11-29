@@ -8,6 +8,7 @@ import {
   clamp,
   isoToScreen,
   screenToIsoGrabTarget,
+  setPointVel3D,
   clampPointVel3D,
   SwingingSign,
 } from './physics.js';
@@ -111,9 +112,10 @@ function computeViewport() {
   syncHudLabels();
 
   if (!counterOnly) {
-    // Keep existing elves cleanly inside the 3D isometric room bounds
+    // Keep existing interior elves cleanly inside the 3D isometric room bounds
     const { roomW, roomD, roomH } = layout.iso;
     for (const e of elves) {
+      if (!e.isOverFloor(layout.iso)) continue;
       e.x = clamp(e.x, layout.walkBounds.minX, layout.walkBounds.maxX);
       e.y = clamp(e.y, layout.walkBounds.minY, layout.walkBounds.maxY);
       for (const pt of e.p) {
@@ -140,10 +142,10 @@ function clientToWorld(clientX, clientY) {
 }
 
 // Compute natural hoverZ for a screen pointer so dragging directly onto the sawblade,
-// fireplace, or candy-cane spikes connects effortlessly, while dragging over open floor
-// lifts the elf nicely so their feet dangle above the floorboards!
+// fireplace, candy-cane spikes, electrified tree, toy crusher press, or breakable windows
+// connects effortlessly, while dragging over open floor or out into the 2.5D void lifts nicely!
 function computeGrabTarget3D(mx, my, r) {
-  const { iso, sawblade, fireplace, spikes } = layout;
+  const { iso, sawblade, fireplace, spikes, tree, press, windows } = layout;
   let hoverZ = 52;
 
   // Snap hover height smoothly when cursor is near the spinning Toy Saw!
@@ -155,19 +157,94 @@ function computeGrabTarget3D(mx, my, r) {
     const fpScr = isoToScreen(iso, fireplace.centerX, fireplace.centerY, fireplace.centerZ);
     if (Math.hypot(mx - fpScr.sx, my - fpScr.sy) < 82) {
       hoverZ = fireplace.centerZ;
+    } else if (tree && Math.hypot(
+      mx - isoToScreen(iso, tree.x, tree.y, tree.centerZ).sx,
+      my - isoToScreen(iso, tree.x, tree.y, tree.centerZ).sy
+    ) < 74) {
+      // Near the High-Voltage Electrified Christmas Tree!
+      hoverZ = tree.centerZ;
+    } else if (press && Math.hypot(
+      mx - isoToScreen(iso, press.centerX, press.centerY, press.centerZ).sx,
+      my - isoToScreen(iso, press.centerX, press.centerY, press.centerZ).sy
+    ) < 78) {
+      // Near the Toy Crusher Press anvil bed!
+      hoverZ = press.bedZ + 22;
     } else {
+      let matched = false;
       // Near the Candy-Cane Spikes!
       for (const sp of spikes) {
         const spScr = isoToScreen(iso, sp.x, sp.y, sp.tipZ);
         if (Math.hypot(mx - spScr.sx, my - spScr.sy) < 58) {
           hoverZ = sp.tipZ;
+          matched = true;
           break;
+        }
+      }
+      // Near either Breakable Isometric Window!
+      if (!matched && windows) {
+        for (const win of windows) {
+          const midA = (win.a0 + win.a1) * 0.5;
+          const midZ = (win.z0 + win.z1) * 0.5;
+          const ws = win.wall === 'left'
+            ? isoToScreen(iso, 0, midA, midZ)
+            : isoToScreen(iso, midA, 0, midZ);
+          if (Math.hypot(mx - ws.sx, my - ws.sy) < 72) {
+            hoverZ = midZ;
+            break;
+          }
         }
       }
     }
   }
 
   return screenToIsoGrabTarget(iso, mx, my, hoverZ, r);
+}
+
+function handleWindowBreak(win, pt, elf) {
+  if (!scene.breakWindow(win.id)) return;
+  const { iso } = layout;
+  audio.playGlassShatter();
+  fx.addShake(9);
+
+  const midA = (win.a0 + win.a1) * 0.5;
+  const midZ = (win.z0 + win.z1) * 0.5;
+  const wx = win.wall === 'left' ? 0 : midA;
+  const wy = win.wall === 'left' ? midA : 0;
+  const dirX = win.wall === 'left' ? -1 : 0;
+  const dirY = win.wall === 'right' ? -1 : 0;
+
+  fx.burstGlass3D(wx, wy, midZ, dirX, dirY, 28);
+  const scr = isoToScreen(iso, wx, wy, midZ);
+  fx.addImpactPopup(scr.sx, scr.sy - 16, 'CRASH!', '#8ee8ff');
+  scares.push({ x: wx + (win.wall === 'left' ? 40 : 0), y: wy + (win.wall === 'right' ? 40 : 0), t: 2.4 });
+  if (elf && elf.alive) {
+    audio.playScream(1.25);
+  }
+}
+
+function handlePressSlam() {
+  const { iso, press } = layout;
+  audio.playPressSlam();
+  fx.addShake(11);
+  fx.burstSparks3D(press.centerX, press.centerY, press.bedZ + 6, 14);
+  fx.emitDust3D(press.centerX, press.centerY, press.bedZ + 4, 10, '#d8d2c5');
+
+  let crushedAny = false;
+  for (const e of elves) {
+    const inside = e.p.some(
+      (pt) =>
+        pt.x >= press.x0 - 6 && pt.x <= press.x1 + 6 &&
+        pt.y >= press.y0 - 6 && pt.y <= press.y1 + 6 &&
+        pt.z >= press.bedZ - 14 && pt.z <= 106
+    );
+    if (inside) {
+      e.crushByPress(press, iso, fx, audio, handleElfDeath);
+      crushedAny = true;
+    }
+  }
+  if (crushedAny) {
+    scares.push({ x: press.centerX, y: press.centerY, t: 2.6 });
+  }
 }
 
 function handleElfDeath(deadElf) {
@@ -188,13 +265,17 @@ function spawnInitialElves() {
   scares = [];
   const count = targetAliveCount();
   const wb = layout.walkBounds;
+  const press = layout.press;
   for (let i = 0; i < count; i++) {
     const a = (i / count) * Math.PI * 2 + Math.random() * 0.6;
-    const rad = 55 + Math.random() * 110;
-    const cx = (wb.minX + wb.maxX) * 0.52;
+    const rad = 50 + Math.random() * 95;
+    const cx = (wb.minX + wb.maxX) * 0.48;
     const cy = (wb.minY + wb.maxY) * 0.52;
-    const x = clamp(cx + Math.cos(a) * rad, wb.minX + 12, wb.maxX - 12);
-    const y = clamp(cy + Math.sin(a) * rad, wb.minY + 12, wb.maxY - 12);
+    let x = clamp(cx + Math.cos(a) * rad, wb.minX + 12, wb.maxX - 36);
+    let y = clamp(cy + Math.sin(a) * rad, wb.minY + 12, wb.maxY - 12);
+    if (press && x > press.x0 - 28 && x < press.x1 + 28 && y > press.y0 - 28 && y < press.y1 + 28) {
+      x = press.x0 - 36;
+    }
     elves.push(new Elf(x, y));
   }
 }
@@ -383,6 +464,7 @@ function onPointerDown(ev) {
     lastScrX: pos.x,
     lastScrY: pos.y,
     lastTime: performance.now(),
+    scrVx: 0,
     scrVy: 0,
   });
 
@@ -402,7 +484,10 @@ function onPointerMove(ev) {
     ev.preventDefault();
     const now = performance.now();
     const dtSec = Math.max(0.008, (now - gr.lastTime) * 0.001);
-    gr.scrVy = (pos.y - gr.lastScrY) / dtSec;
+    const instVx = (pos.x - gr.lastScrX) / dtSec;
+    const instVy = (pos.y - gr.lastScrY) / dtSec;
+    gr.scrVx = gr.scrVx * 0.35 + instVx * 0.65;
+    gr.scrVy = gr.scrVy * 0.35 + instVy * 0.65;
     gr.lastScrX = pos.x;
     gr.lastScrY = pos.y;
     gr.lastTime = now;
@@ -443,16 +528,53 @@ function releaseGrab(pointerId) {
     pt.pin = false;
   }
 
-  // If flicked rapidly upward on screen, add crisp upward Z arc so you can lob elves into the swinging sign!
+  // Check if released right into either Breakable Window so defenestration feels crisp & intuitive!
   const recentMs = performance.now() - gr.lastTime;
-  const upwardLift = recentMs < 90 && gr.scrVy < -350 ? Math.min(950, -gr.scrVy * 0.55) : 0;
-
-  for (const p of e.p) {
-    if (p.pin) continue;
-    if (upwardLift > 0) {
-      p.pz -= upwardLift * SUB;
+  const { iso, windows } = layout;
+  let windowThrow = null;
+  if (windows) {
+    for (const win of windows) {
+      const midA = (win.a0 + win.a1) * 0.5;
+      const midZ = (win.z0 + win.z1) * 0.5;
+      const ws = win.wall === 'left'
+        ? isoToScreen(iso, 0, midA, midZ)
+        : isoToScreen(iso, midA, 0, midZ);
+      const distToWin = Math.hypot(gr.lastScrX - ws.sx, gr.lastScrY - ws.sy);
+      const flickToward = recentMs < 130 && (
+        win.wall === 'left'
+          ? (gr.scrVx < -170 || gr.scrVy < -170)
+          : (gr.scrVx > 170 || gr.scrVy < -170)
+      );
+      if (distToWin < 70 && (flickToward || (win.broken && distToWin < 46))) {
+        windowThrow = win;
+        break;
+      }
     }
-    clampPointVel3D(p);
+  }
+
+  if (windowThrow) {
+    const outSpd = Math.min(920, Math.max(480, Math.hypot(gr.scrVx, gr.scrVy) * 0.65));
+    const midA = (windowThrow.a0 + windowThrow.a1) * 0.5;
+    const midZ = (windowThrow.z0 + windowThrow.z1) * 0.5;
+    for (const p of e.p) {
+      if (p.pin) continue;
+      if (windowThrow.wall === 'left') {
+        setPointVel3D(p, -outSpd, (midA - p.y) * 2.5, Math.max(120, (midZ - p.z) * 2.5 + 160));
+      } else {
+        setPointVel3D(p, (midA - p.x) * 2.5, -outSpd, Math.max(120, (midZ - p.z) * 2.5 + 160));
+      }
+    }
+  } else {
+    // If flicked rapidly upward on screen, add crisp upward Z arc so you can lob elves into the swinging sign or over the walls!
+    const upwardLift = recentMs < 90 && gr.scrVy < -350 ? Math.min(950, -gr.scrVy * 0.55) : 0;
+
+    for (const p of e.p) {
+      if (p.pin) continue;
+      if (upwardLift > 0) {
+        p.pz -= upwardLift * SUB;
+      }
+      clampPointVel3D(p);
+    }
   }
 
   if (grabs.size === 0) {
@@ -522,6 +644,8 @@ btnClean.addEventListener('click', () => {
   releaseAllGrabs();
   fx.clearAll();
   scene.resetCasualties();
+  scene.resetWindows();
+  scene.resetPress();
   spawnInitialElves();
 });
 
@@ -531,13 +655,21 @@ function getEnv() {
     iso: layout.iso,
     walkBounds: layout.walkBounds,
     sign,
+    tree: layout.tree,
     workbench: layout.workbench,
     fireplace: layout.fireplace,
     sawblade: layout.sawblade,
     spikeBox: layout.spikeBox,
     spikes: layout.spikes,
+    press: layout.press,
+    pressRamZ: scene.pressRamZ,
+    pressState: scene.pressState,
+    windows: layout.windows,
     door: layout.door,
     doorOpen: scene.doorOpenVisual,
+    onTreeShock: () => scene.triggerTreeShock(),
+    onWindowBreak: handleWindowBreak,
+    onPressDetect: () => scene.triggerPress(audio),
   };
 }
 
@@ -591,19 +723,32 @@ function render(time) {
     ctx.translate(sx, sy);
   }
 
-  // 1. Isometric room shell (backdrop, cutaway slab, floorboards, rug, back walls, windows, doorframe, fairy lights)
-  scene.renderRoomShell(ctx, layout, time);
+  // 0. Starry midnight North Pole backdrop
+  scene.renderBackdrop(ctx, layout, time);
 
-  // 2. Persistent cartoon blood splatters, puddles, drag smears & scorch marks on floor/walls
-  fx.renderRoomSplatters(ctx, layout.iso);
+  // 0b. Behind-room void elves (thrown out windows or over back walls!) & behind-room particles
+  const behindElves = elves
+    .filter((e) => e.isBehindRoom(layout.iso))
+    .sort((a, b) => a.isoDepth - b.isoDepth);
+  for (const e of behindElves) {
+    e.render(ctx, layout.iso, time);
+  }
+  fx.renderParticles(ctx, layout.iso, 'behind');
+
+  // 1. Isometric room shell (cutaway slab, floorboards, rug, back walls with broken-window cutouts, windows, doorframe, fairy lights)
+  scene.renderRoomShell(ctx, layout, time, true);
+
+  // 2. Persistent cartoon blood splatters, puddles, drag smears & scorch marks on floor/walls (broken windows masked out!)
+  fx.renderRoomSplatters(ctx, layout.iso, layout.windows);
 
   // 2b. Swinging arched elf door leaf with sticky 3D-projected blood splatters!
   scene.renderElfDoorLeaf(ctx, layout, fx.doorCanvas);
 
-  // 3. Depth-sorted isometric furniture/hazards + elves!
+  // 3. Depth-sorted isometric furniture/hazards + foreground elves!
   // Held elves & high-flying elves render cleanly above foreground furniture.
   const drawList = scene.getDepthRenderables(layout, time);
   for (const e of elves) {
+    if (e.isBehindRoom(layout.iso)) continue;
     const boost = e.held > 0 ? 4000 : (e.p[2].z > 120 ? 1800 : 0);
     drawList.push({
       depth: e.isoDepth + boost,
@@ -618,8 +763,8 @@ function render(time) {
   // 4. Centerpiece swinging countdown sign hung above the workshop (with its own sticky blood!)
   scene.renderCountdownSign(ctx, sign, layout.ceilingY, fx.signCanvas, time);
 
-  // 5. Dynamic 3D blood spray, sparks, fire, smoke & comic popups/head-tracking quotes
-  fx.renderParticles(ctx, layout.iso);
+  // 5. Dynamic 3D blood spray, sparks, glass shards, fire, smoke & comic popups/head-tracking quotes
+  fx.renderParticles(ctx, layout.iso, 'front');
   fx.renderPopups(ctx);
 
   // 6. Hidden-until-first-kill swinging incident counter plaque
@@ -652,7 +797,7 @@ function frame(ms) {
     acc -= SUB;
   }
 
-  scene.update(dt);
+  scene.update(dt, layout.counterOnly ? null : handlePressSlam);
   if (!layout.counterOnly) {
     for (const e of elves) {
       e.update(dt, t, env, scares, grabs, fx, audio, handleElfDeath);
@@ -660,7 +805,7 @@ function frame(ms) {
     for (let i = scares.length - 1; i >= 0; i--) {
       if ((scares[i].t -= dt) <= 0) scares.splice(i, 1);
     }
-    fx.update(dt, layout.iso, sign, layout.door, scene.doorOpenVisual, scene.getDoorOpenAngle());
+    fx.update(dt, layout.iso, sign, layout.door, scene.doorOpenVisual, scene.getDoorOpenAngle(), layout.windows);
 
     // Fade excess old corpses cleanly
     const corpses = elves.filter((e) => e.dead && e.held === 0);
@@ -703,6 +848,10 @@ window.__WORKSHOP__ = {
     counterOnly: layout.counterOnly,
     doorOpen: scene.doorOpenVisual,
     doorOpenAngle: scene.getDoorOpenAngle(),
+    pressState: scene.pressState,
+    pressRamZ: scene.pressRamZ,
+    treeShock: scene.treeShock,
+    windows: scene.windows.map((w) => ({ id: w.id, broken: w.broken })),
     elfCount: elves.length,
     aliveCount: elves.filter((e) => e.alive).length,
     casualties: scene.casualties,
@@ -720,7 +869,13 @@ window.__WORKSHOP__ = {
         state: e.state,
         hp: Math.round(e.hp),
         onFire: e.onFire,
+        shockTimer: Number(e.shockTimer.toFixed(2)),
+        crushedFlat: e.crushedFlat,
+        windowExited: e.windowExited,
+        voidFalling: e.voidFalling,
+        overFloor: e.isOverFloor(layout.iso),
         bleed: e.bleed,
+        z: Math.round(e.p[2].z),
         x: Math.round(cs.sx),
         y: Math.round(cs.sy),
         headX: Math.round(hs.sx),

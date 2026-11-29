@@ -31,6 +31,9 @@ const CHEERFUL_LINES = ['♪', '♫', 'Ho ho!', 'Almost done!', 'Paint!', 'Toy t
 const GRAB_LINES = ['EEK!', 'HEY!!', 'PUT ME DOWN!', 'SANTA?!', 'NOOO!', 'MY HAT!'];
 const PANIC_LINES = ['AAAH!!', 'HR!!', 'NOT AGAIN!', 'RUN!!', 'SANTA HELP!', 'OH NO!!'];
 const FIRE_LINES = ['HOT!!', 'FIRE!!', 'TOASTY!', 'AAAHH!!'];
+const SHOCK_LINES = ['BZZZT!!', 'MY FILLINGS!', '1000 VOLTS!', 'SHOOOCK!!', 'ZAAAP!!'];
+const VOID_HELD_LINES = ['NOT THE VOID!!', 'SO HIGH!!', "DON'T DROP ME!", 'PUT ME BACK!', 'VERTIGO!!'];
+const VOID_FALL_LINES = ['WAAAAAAH!!', 'BYEEEE!!', 'SEEEE YAAA!', 'NOOOOOO!!'];
 const SPLAT_WORDS = ['SPLAT!', 'CRUNCH!', 'BONK!', 'WHAM!', 'OUCH!', 'THWACK!'];
 
 // Points: 0 head, 1 neck, 2 hip, 3/4 left elbow+hand, 5/6 right elbow+hand, 7/8 left knee+foot, 9/10 right knee+foot.
@@ -104,6 +107,14 @@ export class Elf {
     this.dizzyTimer = 0;
     this.onFire = false;
     this.burnAmount = 0;
+    this.shockTimer = 0;
+    this.shockCooldown = 0;
+    this.lastShockPopupTime = 0;
+    this.windowExited = null;
+    this.voidFalling = false;
+    this.voidFallAnnounced = false;
+    this.voidLineCooldown = 0;
+    this.crushedFlat = false;
     this.hasImpaledPoint = false;
     this.lastSeverTime = 0;
     this.lastImpactPopupTime = 0;
@@ -184,6 +195,17 @@ export class Elf {
   get centerY() { return (this.p[1].y + this.p[2].y) * 0.5; }
   get centerZ() { return (this.p[1].z + this.p[2].z) * 0.5; }
   get isoDepth() { return this.p[2].x + this.p[2].y; }
+
+  isOverFloor(iso) {
+    const hip = this.p[2];
+    return hip.x >= -2 && hip.x <= iso.roomW + 2 && hip.y >= -2 && hip.y <= iso.roomD + 2;
+  }
+
+  isBehindRoom(iso) {
+    const cx = this.centerX;
+    const cy = this.centerY;
+    return (cx < -2 && cy <= iso.roomD + 4) || (cy < -2 && cx <= iso.roomW + 4);
+  }
 
   // 3D analytical 2-bone IK pose for standing / walking / working / panicking across the iso floor!
   pose(t) {
@@ -336,6 +358,110 @@ export class Elf {
       fx.addSpeechPopup(scr.sx, scr.sy - 42, pick(FIRE_LINES), true, this.p[0]);
       audio.playScream(1.25);
     }
+  }
+
+  shock(treeX, treeY, treeZ, iso, fx, audio, onDeath, isHeld = false, onTreeShock = null) {
+    if (this.shockCooldown > 0) return;
+    this.shockCooldown = isHeld ? 0.22 : 0.34;
+    this.shockTimer = Math.max(this.shockTimer, 0.72);
+    this.prop = null;
+    if (this.state !== 'rag') {
+      this.toRag(0, 0, 120);
+    }
+    if (onTreeShock) onTreeShock();
+
+    audio.playZap();
+    const hip = this.p[2];
+    fx.burstElectric3D(hip.x, hip.y, hip.z + 12, isHeld ? 10 : 16);
+    fx.emitSmoke3D(this.p[0].x, this.p[0].y, this.p[0].z + 12, 2);
+    fx.addShake(isHeld ? 4.5 : 6.5);
+
+    this.burnAmount = Math.min(0.85, this.burnAmount + 0.16);
+    this.hurtFlash = 0.22;
+    this.dizzyTimer = Math.max(this.dizzyTimer, 1.5);
+
+    const nowSec = performance.now() * 0.001;
+    if (nowSec - this.lastShockPopupTime > 0.26) {
+      this.lastShockPopupTime = nowSec;
+      const scr = isoToScreen(iso, this.p[0].x, this.p[0].y, this.p[0].z + 16);
+      fx.addImpactPopup(scr.sx + rand(-18, 18), scr.sy - 20, pick(['ZAP!', 'BZZZT!', '1000V!']), '#5ef2ff');
+    }
+
+    const wasAlive = this.alive;
+    if (this.alive) {
+      this.fear = Math.max(this.fear, 5.5);
+      this.hp -= isHeld ? 26 : 36;
+      if (this.speechCooldown <= 0) {
+        this.speechCooldown = rand(1.1, 2.2);
+        const scr = isoToScreen(iso, this.p[0].x, this.p[0].y, this.p[0].z);
+        fx.addSpeechPopup(scr.sx, scr.sy - 42, pick(SHOCK_LINES), true, this.p[0]);
+      }
+      if (this.hp <= 0) {
+        this.die(fx, audio, onDeath);
+        const scr = isoToScreen(iso, this.p[0].x, this.p[0].y, this.p[0].z);
+        fx.addImpactPopup(scr.sx, scr.sy - 30, 'FRIED!', '#ffe866');
+      } else if (Math.random() < 0.65) {
+        audio.playScream(1.3);
+      }
+    } else if (wasAlive) {
+      this.die(fx, audio, onDeath);
+    }
+
+    // Jolt unpinned elves cleanly away from the tree back out into the workshop!
+    if (!isHeld) {
+      const dx = hip.x - treeX;
+      const dy = hip.y - treeY;
+      const d = Math.hypot(dx, dy) || 1;
+      const nx = dx > 0 || dy > 0 ? dx / d : 0.707;
+      const ny = dx > 0 || dy > 0 ? dy / d : 0.707;
+      for (const pt of this.p) {
+        if (pt.pin) continue;
+        setPointVel3D(pt, nx * 460 + rand(-80, 80), ny * 460 + rand(-80, 80), 250 + rand(40, 140));
+      }
+    }
+  }
+
+  crushByPress(press, iso, fx, audio, onDeath) {
+    if (this.state !== 'rag') {
+      this.toRag(0, 0, 0);
+    }
+    this.crushedFlat = true;
+    this.prop = null;
+
+    // Flatten every body point under the ram onto the iron anvil bed & squirt blood out the sides!
+    for (const pt of this.p) {
+      if (pt.x >= press.x0 - 12 && pt.x <= press.x1 + 12 && pt.y >= press.y0 - 12 && pt.y <= press.y1 + 12) {
+        if (!pt.pin) {
+          pt.z = press.bedZ + pt.r * 0.45;
+          pt.pz = pt.z;
+          const ox = pt.x - press.centerX;
+          const oy = pt.y - press.centerY;
+          const d = Math.hypot(ox, oy) || 1;
+          setPointVel3D(pt, (ox / d) * 280 + rand(-90, 90), (oy / d) * 280 + rand(-90, 90), 20);
+        }
+        pt.bleedTimer = Math.max(pt.bleedTimer, 3.0);
+      }
+    }
+
+    // Big radial blood blowout around the anvil base!
+    fx.burstBlood3D(press.centerX, press.centerY, press.bedZ + 8, 34, 0, 0, 120, 480, 1.15);
+    for (let k = 0; k < 4; k++) {
+      const a = (k / 4) * Math.PI * 2 + rand(-0.4, 0.4);
+      fx.splatFloor(iso, press.centerX + Math.cos(a) * 58, press.centerY + Math.sin(a) * 58, rand(14, 22), Math.cos(a) * 220, Math.sin(a) * 220);
+    }
+
+    // Pop 1-2 limbs flying out from under the ram!
+    let popped = 0;
+    for (const bone of this.s) {
+      if (!bone.cut && !bone.soft && popped < 2 && Math.random() < 0.45) {
+        this.lastSeverTime = 0;
+        if (this.sever(bone, iso, fx, audio, onDeath)) popped++;
+      }
+    }
+
+    this.hurt(120, 'head', this.p[2], 0, 0, 1, iso, fx, audio, onDeath, {
+      popupText: pick(['SQUISH!', 'CRUNCH!', 'SMUSH!']),
+    });
   }
 
   hurt(dmg, part, hitPoint, nx, ny, nz, iso, fx, audio, onDeath, opts = {}) {
@@ -567,10 +693,29 @@ export class Elf {
 
   // ---- 120 Hz 3D Isometric Ragdoll Physics Substep ----
   stepRag(dt, env, fx, audio, onDeath) {
-    const { iso, sign, workbench, fireplace, sawblade, spikes, door, doorOpen } = env;
-    const { roomW, roomD, roomH } = iso;
+    const {
+      iso,
+      sign,
+      tree,
+      workbench,
+      fireplace,
+      sawblade,
+      spikes,
+      press,
+      pressRamZ,
+      pressState,
+      windows,
+      door,
+      doorOpen,
+      onTreeShock,
+      onWindowBreak,
+      onPressDetect,
+    } = env;
+    const { roomW, roomD, roomH, wallH } = iso;
     const g = GRAVITY * dt * dt;
     const P = this.p;
+    const leftWin = windows ? windows.find((w) => w.wall === 'left') : null;
+    const rightWin = windows ? windows.find((w) => w.wall === 'right') : null;
 
     // 1. 3D Verlet integration
     for (const pt of P) {
@@ -637,58 +782,84 @@ export class Elf {
       }
     }
 
-    // 4. 3D Room, Workbench, Swinging Sign & Hazard Collisions
+    // 4. 3D Room, Cutaway Void, Breakable Windows, Furniture, Swinging Sign & Hazard Collisions
     for (let i = 0; i < P.length; i++) {
       const pt = P[i];
+      const insideBackWalls = pt.x >= -6 && pt.y >= -6;
 
-      // HAZARD 1: Roaring Isometric Fireplace
-      if (fireplace) {
-        if (
-          pt.x >= fireplace.fireX0 && pt.x <= fireplace.fireX1 &&
-          pt.y >= fireplace.fireY0 && pt.y <= fireplace.fireY1 &&
-          pt.z >= fireplace.fireZ0 && pt.z <= fireplace.fireZ1
-        ) {
-          this.ignite(iso, fx, audio);
-        }
-      }
-
-      // HAZARD 2: Spinning Circular Toy Saw
-      if (sawblade) {
-        const dx = pt.x - sawblade.x;
-        const dy = pt.y - sawblade.y;
-        const dz = pt.z - sawblade.z;
-        const dist = Math.hypot(dx, dy, dz);
-        if (dist < sawblade.r + pt.r + 4) {
-          const nx = dx / (dist || 1);
-          const ny = dy / (dist || 1);
-          const nz = dz / (dist || 1);
-          if (!pt.pin) {
-            pt.x = sawblade.x + nx * (sawblade.r + pt.r + 6);
-            pt.y = sawblade.y + ny * (sawblade.r + pt.r + 6);
-            pt.z = Math.max(workbench.topZ + pt.r, sawblade.z + nz * (sawblade.r + pt.r + 6));
-            setPointVel3D(pt, nx * 620 - ny * 720, ny * 620 + nx * 720, 480 + Math.random() * 240);
+      if (insideBackWalls) {
+        // HAZARD 1: Roaring Isometric Fireplace
+        if (fireplace) {
+          if (
+            pt.x >= fireplace.fireX0 && pt.x <= fireplace.fireX1 &&
+            pt.y >= fireplace.fireY0 && pt.y <= fireplace.fireY1 &&
+            pt.z >= fireplace.fireZ0 && pt.z <= fireplace.fireZ1
+          ) {
+            this.ignite(iso, fx, audio);
           }
-          if (pt.hit <= 0) {
-            pt.hit = 0.24;
-            audio.playSawHit();
-            fx.burstSparks3D(sawblade.x + nx * sawblade.r, sawblade.y + ny * sawblade.r, sawblade.z + 10, 12);
-            fx.sprayBlood3D(pt.x, pt.y, pt.z, nx - ny * 0.4, ny + nx * 0.4, 0.7, 14, 450);
-            fx.splatFloor(iso, pt.x + rand(-24, 24), pt.y + rand(-24, 24), rand(8, 14), 0, 0);
-            fx.addShake(7);
-            const nowSec = performance.now() * 0.001;
-            if (nowSec - this.lastSawPopupTime > 0.28) {
-              this.lastSawPopupTime = nowSec;
-              const scr = isoToScreen(iso, sawblade.x, sawblade.y, sawblade.z + 44);
-              fx.addImpactPopup(scr.sx + rand(-16, 16), scr.sy + rand(-8, 6), 'BZZZT!', '#ffea00');
+        }
+
+        // HAZARD 4: High-Voltage Electrified Christmas Tree!
+        if (tree && this.shockCooldown <= 0) {
+          const tdx = pt.x - tree.x;
+          const tdy = pt.y - tree.y;
+          if (Math.hypot(tdx, tdy) < tree.r + pt.r + 6 && pt.z >= 0 && pt.z <= tree.h) {
+            this.shock(tree.x, tree.y, tree.centerZ, iso, fx, audio, onDeath, this.held > 0, onTreeShock);
+          }
+        }
+
+        // HAZARD 5: Giant Spring-Loaded Toy Crusher Press detection!
+        if (press && onPressDetect && i <= 2) {
+          if (
+            pt.x > press.x0 - 4 && pt.x < press.x1 + 4 &&
+            pt.y > press.y0 - 4 && pt.y < press.y1 + 4 &&
+            pt.z >= press.bedZ - 10 && pt.z < 112
+          ) {
+            const ptSpd = Math.hypot(pt.x - pt.px, pt.y - pt.py, pt.z - pt.pz) / dt;
+            if (this.alive || this.held > 0 || ptSpd > 55) {
+              onPressDetect(this);
             }
-            const bone = this.findBoneForPoint(i);
-            if (bone) {
-              this.sever(bone, iso, fx, audio, onDeath);
-            } else {
-              this.hurt(55, i === 0 ? 'head' : 'torso', pt, nx, ny, nz, iso, fx, audio, onDeath, {
-                silentSplat: true,
-                noPopup: true,
-              });
+          }
+        }
+
+        // HAZARD 2: Spinning Circular Toy Saw
+        if (sawblade) {
+          const dx = pt.x - sawblade.x;
+          const dy = pt.y - sawblade.y;
+          const dz = pt.z - sawblade.z;
+          const dist = Math.hypot(dx, dy, dz);
+          if (dist < sawblade.r + pt.r + 4) {
+            const nx = dx / (dist || 1);
+            const ny = dy / (dist || 1);
+            const nz = dz / (dist || 1);
+            if (!pt.pin) {
+              pt.x = sawblade.x + nx * (sawblade.r + pt.r + 6);
+              pt.y = sawblade.y + ny * (sawblade.r + pt.r + 6);
+              pt.z = Math.max(workbench.topZ + pt.r, sawblade.z + nz * (sawblade.r + pt.r + 6));
+              setPointVel3D(pt, nx * 620 - ny * 720, ny * 620 + nx * 720, 480 + Math.random() * 240);
+            }
+            if (pt.hit <= 0) {
+              pt.hit = 0.24;
+              audio.playSawHit();
+              fx.burstSparks3D(sawblade.x + nx * sawblade.r, sawblade.y + ny * sawblade.r, sawblade.z + 10, 12);
+              fx.sprayBlood3D(pt.x, pt.y, pt.z, nx - ny * 0.4, ny + nx * 0.4, 0.7, 14, 450);
+              fx.splatFloor(iso, pt.x + rand(-24, 24), pt.y + rand(-24, 24), rand(8, 14), 0, 0);
+              fx.addShake(7);
+              const nowSec = performance.now() * 0.001;
+              if (nowSec - this.lastSawPopupTime > 0.28) {
+                this.lastSawPopupTime = nowSec;
+                const scr = isoToScreen(iso, sawblade.x, sawblade.y, sawblade.z + 44);
+                fx.addImpactPopup(scr.sx + rand(-16, 16), scr.sy + rand(-8, 6), 'BZZZT!', '#ffea00');
+              }
+              const bone = this.findBoneForPoint(i);
+              if (bone) {
+                this.sever(bone, iso, fx, audio, onDeath);
+              } else {
+                this.hurt(55, i === 0 ? 'head' : 'torso', pt, nx, ny, nz, iso, fx, audio, onDeath, {
+                  silentSplat: true,
+                  noPopup: true,
+                });
+              }
             }
           }
         }
@@ -705,8 +876,9 @@ export class Elf {
         continue;
       }
 
-      // Floor (z = pt.r) + bloody floor drag smear
-      if (pt.z < pt.r) {
+      // Floor (ONLY over the floating isometric workshop slab; outside is the 2.5D void!)
+      const overFloor = pt.x >= -2 && pt.x <= roomW + 2 && pt.y >= -2 && pt.y <= roomD + 2;
+      if (overFloor && pt.z < pt.r && pt.pz >= -10) {
         const vn = pt.pz - pt.z; // positive when moving downward
         pt.z = pt.r;
         if (vn > 0) {
@@ -720,54 +892,110 @@ export class Elf {
         if ((this.bloodiness > 0.35 || pt.bleedTimer > 0) && Math.hypot(svx, svy) > 1.4 && Math.random() < 0.45) {
           fx.smearFloor(iso, pt.x - svx * 1.5, pt.y - svy * 1.5, pt.x, pt.y, pt.r * 0.85, 0.35);
         }
-      } else if (pt.z > roomH - pt.r) {
+      } else if (pt.z > roomH + 340 - pt.r) {
         const vn = pt.z - pt.pz;
-        pt.z = roomH - pt.r;
+        pt.z = roomH + 340 - pt.r;
         if (vn > 0) {
           pt.pz = pt.z + vn * 0.32;
-          this._impact(i, vn / dt, 0, 0, -1, 'ceiling', iso, fx, audio, onDeath);
         }
       }
 
-      // Back-Left wall (x = 0) & Front-Right diorama edge (x = roomW)
-      if (pt.x < pt.r + 4) {
+      // Subtle cutaway slab side deflection so elves falling off front edges tumble past the wooden slab thickness
+      if (pt.z < 0 && pt.z > -24) {
+        if (pt.px > roomW && pt.x < roomW + pt.r && pt.y >= 0 && pt.y <= roomD) {
+          pt.x = roomW + pt.r;
+        }
+        if (pt.py > roomD && pt.y < roomD + pt.r && pt.x >= 0 && pt.x <= roomW) {
+          pt.y = roomD + pt.r;
+        }
+      }
+
+      // Back-Left wall (x = 0, spans y: 0..roomD, z: -22..wallH) with Breakable Left Window!
+      const inLeftWallSpan = pt.y >= -4 && pt.y <= roomD + 4 && pt.z >= -22 && pt.z <= wallH;
+      if (inLeftWallSpan && pt.x < pt.r + 4 && pt.px >= -6) {
+        const inLeftWin = leftWin &&
+          pt.y >= leftWin.a0 + 4 && pt.y <= leftWin.a1 - 4 &&
+          pt.z >= leftWin.z0 + 4 && pt.z <= leftWin.z1 - 4;
         const vn = pt.px - pt.x;
-        pt.x = pt.r + 4;
-        if (vn > 0) {
-          pt.px = pt.x - vn * 0.35;
-          this._impact(i, vn / dt, 1, 0, 0, 'wallLeft', iso, fx, audio, onDeath);
+        const spdInto = vn / dt;
+
+        if (inLeftWin && (leftWin.broken || spdInto > 280 || this.windowExited === 'left')) {
+          if (!leftWin.broken && onWindowBreak) {
+            onWindowBreak(leftWin, pt, this);
+          }
+          if (this.windowExited !== 'left') {
+            this.windowExited = 'left';
+            // Give the whole elf crisp outward momentum through the shattered pane so limbs don't snag!
+            for (const q of P) {
+              if (q.pin) continue;
+              const qvx = (q.x - q.px) / dt;
+              const qvy = (q.y - q.py) / dt;
+              const qvz = (q.z - q.pz) / dt;
+              setPointVel3D(q, Math.min(qvx, -360), qvy * 0.7, Math.max(qvz, 130));
+            }
+          }
+        } else if (this.windowExited !== 'left') {
+          pt.x = pt.r + 4;
+          if (vn > 0) {
+            pt.px = pt.x - vn * 0.35;
+            this._impact(i, spdInto, 1, 0, 0, 'wallLeft', iso, fx, audio, onDeath);
+          }
+          pt.py = pt.y - (pt.y - pt.py) * 0.90;
+          pt.pz = pt.z - (pt.z - pt.pz) * 0.90;
         }
-        pt.py = pt.y - (pt.y - pt.py) * 0.90;
-        pt.pz = pt.z - (pt.z - pt.pz) * 0.90;
-      } else if (pt.x > roomW - pt.r - 4) {
-        const vn = pt.x - pt.px;
-        pt.x = roomW - pt.r - 4;
-        if (vn > 0) {
-          pt.px = pt.x + vn * 0.35;
-          this._impact(i, vn / dt, -1, 0, 0, 'floor', iso, fx, audio, onDeath);
+      } else if (inLeftWallSpan && pt.px < -6 && pt.x > -4) {
+        // Already behind Back-Left wall: keep behind wall outside window
+        const inLeftWin = leftWin &&
+          pt.y >= leftWin.a0 + 4 && pt.y <= leftWin.a1 - 4 &&
+          pt.z >= leftWin.z0 + 4 && pt.z <= leftWin.z1 - 4;
+        if (!inLeftWin || !leftWin.broken) {
+          pt.x = -4;
         }
-        pt.py = pt.y - (pt.y - pt.py) * 0.90;
       }
 
-      // Back-Right wall (y = 0) & Front-Left diorama edge (y = roomD)
-      if (pt.y < pt.r + 4) {
+      // Back-Right wall (y = 0, spans x: 0..roomW, z: -22..wallH) with Breakable Right Window!
+      const inRightWallSpan = pt.x >= -4 && pt.x <= roomW + 4 && pt.z >= -22 && pt.z <= wallH;
+      if (inRightWallSpan && pt.y < pt.r + 4 && pt.py >= -6) {
+        const inRightWin = rightWin &&
+          pt.x >= rightWin.a0 + 4 && pt.x <= rightWin.a1 - 4 &&
+          pt.z >= rightWin.z0 + 4 && pt.z <= rightWin.z1 - 4;
         const vn = pt.py - pt.y;
-        pt.y = pt.r + 4;
-        if (vn > 0) {
-          pt.py = pt.y - vn * 0.35;
-          this._impact(i, vn / dt, 0, 1, 0, 'wallRight', iso, fx, audio, onDeath, null, door, doorOpen);
+        const spdInto = vn / dt;
+
+        if (inRightWin && (rightWin.broken || spdInto > 280 || this.windowExited === 'right')) {
+          if (!rightWin.broken && onWindowBreak) {
+            onWindowBreak(rightWin, pt, this);
+          }
+          if (this.windowExited !== 'right') {
+            this.windowExited = 'right';
+            for (const q of P) {
+              if (q.pin) continue;
+              const qvx = (q.x - q.px) / dt;
+              const qvy = (q.y - q.py) / dt;
+              const qvz = (q.z - q.pz) / dt;
+              setPointVel3D(q, qvx * 0.7, Math.min(qvy, -360), Math.max(qvz, 130));
+            }
+          }
+        } else if (this.windowExited !== 'right') {
+          pt.y = pt.r + 4;
+          if (vn > 0) {
+            pt.py = pt.y - vn * 0.35;
+            this._impact(i, spdInto, 0, 1, 0, 'wallRight', iso, fx, audio, onDeath, null, door, doorOpen);
+          }
+          pt.px = pt.x - (pt.x - pt.px) * 0.90;
+          pt.pz = pt.z - (pt.z - pt.pz) * 0.90;
         }
-        pt.px = pt.x - (pt.x - pt.px) * 0.90;
-        pt.pz = pt.z - (pt.z - pt.pz) * 0.90;
-      } else if (pt.y > roomD - pt.r - 4) {
-        const vn = pt.y - pt.py;
-        pt.y = roomD - pt.r - 4;
-        if (vn > 0) {
-          pt.py = pt.y + vn * 0.35;
-          this._impact(i, vn / dt, 0, -1, 0, 'floor', iso, fx, audio, onDeath);
+      } else if (inRightWallSpan && pt.py < -6 && pt.y > -4) {
+        const inRightWin = rightWin &&
+          pt.x >= rightWin.a0 + 4 && pt.x <= rightWin.a1 - 4 &&
+          pt.z >= rightWin.z0 + 4 && pt.z <= rightWin.z1 - 4;
+        if (!inRightWin || !rightWin.broken) {
+          pt.y = -4;
         }
-        pt.px = pt.x - (pt.x - pt.px) * 0.90;
       }
+
+      // Interior furniture collisions (skipped once outside behind back walls!)
+      if (!insideBackWalls) continue;
 
       // Solid 3D Workbench Box collision (land on tabletop OR bounce off front/sides!)
       if (workbench) {
@@ -816,6 +1044,35 @@ export class Elf {
         }
       }
 
+      // Solid 3D Toy Crusher Press Anvil Bed collision (land cleanly on the iron bed!)
+      if (press) {
+        const px0 = press.x0 - pt.r * 0.5;
+        const px1 = press.x1 + pt.r * 0.5;
+        const py0 = press.y0 - pt.r * 0.5;
+        const py1 = press.y1 + pt.r * 0.5;
+        const pz1 = press.bedZ + pt.r;
+        if (pt.x > px0 && pt.x < px1 && pt.y > py0 && pt.y < py1 && pt.z < pz1 && pt.pz >= press.bedZ - 12) {
+          const vn = pt.pz - pt.z;
+          pt.z = pz1;
+          if (vn > 0) {
+            pt.pz = pt.z - vn * 0.22;
+            this._impact(i, vn / dt, 0, 0, 1, 'floor', iso, fx, audio, onDeath);
+          }
+          pt.px = pt.x - (pt.x - pt.px) * 0.82;
+          pt.py = pt.y - (pt.y - pt.py) * 0.82;
+        }
+        // Keep squished points pinned down while the ram is clamped closed
+        if (pressState === 'holding' && pressRamZ !== undefined) {
+          if (pt.x > press.x0 + 4 && pt.x < press.x1 - 4 && pt.y > press.y0 + 4 && pt.y < press.y1 - 4) {
+            const maxZ = pressRamZ + 2;
+            if (pt.z > maxZ && pt.z < pressRamZ + press.ramH) {
+              pt.z = Math.max(press.bedZ + 2, maxZ);
+              pt.pz = pt.z;
+            }
+          }
+        }
+      }
+
       // Swinging Countdown Sign collision when airborne!
       if (sign) {
         const hit = sign.collideIsoPoint(pt, iso, dt, 0.40);
@@ -856,6 +1113,51 @@ export class Elf {
     if (this.hurtFlash > 0) this.hurtFlash = Math.max(0, this.hurtFlash - dt);
     if (this.dizzyTimer > 0) this.dizzyTimer = Math.max(0, this.dizzyTimer - dt);
     if (this.speechCooldown > 0) this.speechCooldown -= dt;
+    if (this.shockTimer > 0) this.shockTimer = Math.max(0, this.shockTimer - dt);
+    if (this.shockCooldown > 0) this.shockCooldown = Math.max(0, this.shockCooldown - dt);
+    if (this.voidLineCooldown > 0) this.voidLineCooldown -= dt;
+
+    // Electric shock sparks & ozone smoke while convulsing!
+    if (this.shockTimer > 0) {
+      if (Math.random() < dt * 22) {
+        const pt = pick([this.p[0], this.p[1], this.p[2]]);
+        fx.burstElectric3D(pt.x, pt.y, pt.z, 2);
+      }
+      if (Math.random() < dt * 12) {
+        fx.emitSmoke3D(this.p[0].x, this.p[0].y, this.p[0].z + 8, 1);
+      }
+    }
+
+    // Isometric Void dangling & plummeting lifecycle!
+    const overFloor = this.isOverFloor(iso);
+    if (this.held > 0 && this.alive && (!overFloor || this.p[2].z > iso.wallH + 14)) {
+      if (this.voidLineCooldown <= 0) {
+        this.voidLineCooldown = rand(1.8, 3.2);
+        const scr = isoToScreen(iso, this.p[0].x, this.p[0].y, this.p[0].z);
+        fx.addSpeechPopup(scr.sx, scr.sy - 42, pick(VOID_HELD_LINES), true, this.p[0]);
+        if (Math.random() < 0.45) audio.playScream(1.15);
+      }
+    }
+
+    if (this.held === 0 && !overFloor && this.p[2].z < -42) {
+      this.voidFalling = true;
+      if (!this.voidFallAnnounced) {
+        this.voidFallAnnounced = true;
+        if (this.alive) {
+          audio.playVoidFall();
+          const scr = isoToScreen(iso, this.p[0].x, this.p[0].y, this.p[0].z);
+          fx.addSpeechPopup(scr.sx, scr.sy - 42, pick(VOID_FALL_LINES), true, this.p[0]);
+        }
+      }
+    }
+
+    if (this.held === 0 && this.p[2].z < -390) {
+      if (this.alive) {
+        this.die(fx, audio, onDeath);
+      }
+      this.alpha = 0;
+      return;
+    }
 
     // Fire burning logic
     if (this.onFire) {
@@ -904,11 +1206,11 @@ export class Elf {
         this.state = (this.fear > 0 || this.onFire) ? 'panic' : 'walk';
       }
     } else {
-      // 'rag': check floor settle -> smooth stand-up
+      // 'rag': check floor settle -> smooth stand-up (only when over the room floor!)
       const hip = this.p[2];
       const sp = Math.hypot(hip.x - hip.px, hip.y - hip.py, hip.z - hip.pz) / SUB;
-      if (this.alive && this.bleed === 0 && this.held === 0 && !this.hasImpaledPoint) {
-        if (sp < 75 && hip.z < 0.36 * this.L && this.dizzyTimer < 0.35) {
+      if (this.alive && this.bleed === 0 && this.held === 0 && !this.hasImpaledPoint && this.isOverFloor(iso) && hip.z >= 0) {
+        if (sp < 75 && hip.z < 0.36 * this.L && this.dizzyTimer < 0.35 && this.shockTimer <= 0) {
           this.settle += dt;
         } else {
           this.settle = 0;
@@ -1077,12 +1379,22 @@ export class Elf {
         this.heading = Math.atan2(-Math.abs(Math.sin(this.heading)), Math.cos(this.heading));
       }
 
-      // Steer smoothly around the spike planter & fireplace zone
+      // Steer smoothly around the spike planter, fireplace & toy crusher press!
+      const { press } = env;
       const inSpikes = nx > spikeBox.x0 - 24 && nx < spikeBox.x1 + 24 && ny > spikeBox.y0 - 24 && ny < spikeBox.y1 + 24;
       const inFire = nx < fireplace.x1 + 28 && ny > fireplace.y0 - 22 && ny < fireplace.y1 + 22;
-      if (inSpikes || inFire) {
-        const obsX = inSpikes ? (spikeBox.x0 + spikeBox.x1) * 0.5 : fireplace.x0;
-        const obsY = inSpikes ? (spikeBox.y0 + spikeBox.y1) * 0.5 : (fireplace.y0 + fireplace.y1) * 0.5;
+      const inPress = press && nx > press.x0 - 24 && nx < press.x1 + 24 && ny > press.y0 - 24 && ny < press.y1 + 24;
+      if (inSpikes || inFire || inPress) {
+        const obsX = inSpikes
+          ? (spikeBox.x0 + spikeBox.x1) * 0.5
+          : inPress
+            ? press.centerX
+            : fireplace.x0;
+        const obsY = inSpikes
+          ? (spikeBox.y0 + spikeBox.y1) * 0.5
+          : inPress
+            ? press.centerY
+            : (fireplace.y0 + fireplace.y1) * 0.5;
         this.heading = Math.atan2(this.y - obsY, this.x - obsX);
       } else {
         this.x = nx;
@@ -1109,12 +1421,127 @@ export class Elf {
     const S = this.s;
     const P = this.p;
     const burn = this.burnAmount;
+    const hip = P[2];
+    const overFloor = this.isOverFloor(iso);
+    const shocking = this.shockTimer > 0;
+    const xray = shocking && Math.floor(time * 22) % 2 === 0;
 
-    // Project every ragdoll point once for crisp 2D drawing
-    const scr = P.map((pt) => isoToScreen(iso, pt.x, pt.y, pt.z));
+    // Project every ragdoll point once for crisp 2D drawing (with electric jitter when shocked!)
+    const scr = P.map((pt) => {
+      const sp = isoToScreen(iso, pt.x, pt.y, pt.z);
+      if (shocking) {
+        sp.sx += (Math.random() - 0.5) * 5.2;
+        sp.sy += (Math.random() - 0.5) * 4.4;
+      }
+      return sp;
+    });
+
+    // Receding fade & slight perspective shrink when plunging deep into the isometric void
+    let voidAlpha = 1;
+    let voidScale = 1;
+    if (!overFloor && hip.z < -60) {
+      voidScale = clamp(1 + (hip.z + 60) / 560, 0.45, 1);
+      voidAlpha = clamp(1 + (hip.z + 210) / 185, 0, 1);
+    }
 
     ctx.save();
-    ctx.globalAlpha = Math.max(0, this.alpha);
+    ctx.globalAlpha = Math.max(0, this.alpha * voidAlpha);
+
+    if (voidScale < 0.995) {
+      const c = scr[2];
+      ctx.translate(c.sx, c.sy);
+      ctx.scale(voidScale, voidScale);
+      ctx.translate(-c.sx, -c.sy);
+    }
+
+    // Classic Cartoon X-Ray Skeleton Electrocution Flash!
+    if (xray) {
+      const c = scr[2];
+      const aura = ctx.createRadialGradient(c.sx, c.sy - 14 * s, 6, c.sx, c.sy - 14 * s, 54 * s);
+      aura.addColorStop(0, 'rgba(94, 242, 255, 0.85)');
+      aura.addColorStop(0.6, 'rgba(56, 217, 255, 0.35)');
+      aura.addColorStop(1, 'rgba(56, 217, 255, 0)');
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(c.sx, c.sy - 14 * s, 54 * s, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Dark electric silhouette + glowing white skeleton bones
+      const drawXrayBone = (bone, w) => {
+        const a = scr[bone.a];
+        const b = scr[bone.b];
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = '#0d1b2a';
+        ctx.lineWidth = w + 6;
+        ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke();
+        ctx.strokeStyle = '#f2ffff';
+        ctx.lineWidth = Math.max(2.6, w * 0.46);
+        ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke();
+      };
+      for (const bone of S) {
+        if (bone.soft) continue;
+        drawXrayBone(bone, bone.kind === 'waist' ? 16 * s : 6.5 * s);
+      }
+
+      // White ribcage on torso
+      const bottom = scr[S[1].a];
+      const top = scr[S[1].b];
+      const torsoAng = Math.atan2(bottom.sy - top.sy, bottom.sx - top.sx) - Math.PI * 0.5;
+      const torsoLen = Math.hypot(bottom.sx - top.sx, bottom.sy - top.sy);
+      ctx.save();
+      ctx.translate(top.sx, top.sy);
+      ctx.rotate(torsoAng);
+      ctx.fillStyle = '#0d1b2a';
+      ctx.beginPath();
+      ctx.roundRect(-12 * s, -1 * s, 24 * s, torsoLen + 3 * s, 6 * s);
+      ctx.fill();
+      ctx.strokeStyle = '#f2ffff';
+      ctx.lineWidth = 2.6 * s;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(0, 1 * s); ctx.lineTo(0, torsoLen);
+      for (const frac of [0.24, 0.48, 0.72]) {
+        const ry = torsoLen * frac;
+        ctx.moveTo(-7.5 * s, ry); ctx.quadraticCurveTo(0, ry - 2.2 * s, 7.5 * s, ry);
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      // Cartoon skull with pointy ear halo & gritted teeth!
+      const hp = scr[0];
+      const nk = scr[S[0].a];
+      const headAng = Math.atan2(hp.sy - nk.sy, hp.sx - nk.sx) + Math.PI * 0.5;
+      ctx.save();
+      ctx.translate(hp.sx, hp.sy);
+      ctx.rotate(headAng);
+      ctx.fillStyle = '#0d1b2a';
+      ctx.strokeStyle = '#5ef2ff';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(0, 0, 15.5 * s, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#f2ffff';
+      ctx.beginPath(); ctx.arc(0, -1 * s, 11.2 * s, 0, Math.PI * 2); ctx.fill();
+      ctx.fillRect(-6.5 * s, 5 * s, 13 * s, 6.5 * s);
+      // Hollow skull eye sockets
+      ctx.fillStyle = '#0d1b2a';
+      ctx.beginPath();
+      ctx.arc(-4.2 * s, -1.5 * s, 3.1 * s, 0, Math.PI * 2);
+      ctx.arc(4.2 * s, -1.5 * s, 3.1 * s, 0, Math.PI * 2);
+      ctx.fill();
+      // Gritted teeth lines
+      ctx.strokeStyle = '#0d1b2a';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-5.5 * s, 8.2 * s); ctx.lineTo(5.5 * s, 8.2 * s);
+      for (const tx of [-3, 0, 3]) {
+        ctx.moveTo(tx * s, 5.5 * s); ctx.lineTo(tx * s, 11 * s);
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      this._drawElectricArcs(ctx, scr, s);
+      ctx.restore();
+      return;
+    }
 
     const shadeColor = (hex) => {
       if (burn < 0.08) return hex;
@@ -1133,14 +1560,15 @@ export class Elf {
     const stripeCol = shadeColor(this.palette.stripe);
     const shoeCol = shadeColor(this.palette.shoe);
 
-    // True Isometric Grounding Shadow directly below hip on floor (z = 0)!
-    const hip = P[2];
-    const shadowPos = isoToScreen(iso, hip.x, hip.y, 0);
-    const hgt = clamp(1 - hip.z / 320, 0.20, 1);
-    ctx.fillStyle = `rgba(38, 20, 12, ${0.28 * hgt})`;
-    ctx.beginPath();
-    ctx.ellipse(shadowPos.sx, shadowPos.sy, 22 * s * hgt, 10.5 * s * hgt, 0, 0, Math.PI * 2);
-    ctx.fill();
+    // True Isometric Grounding Shadow directly below hip on floor (ONLY when over the floorboards!)
+    if (overFloor && hip.z >= -8) {
+      const shadowPos = isoToScreen(iso, hip.x, hip.y, 0);
+      const hgt = clamp(1 - hip.z / 320, 0.20, 1);
+      ctx.fillStyle = `rgba(38, 20, 12, ${0.28 * hgt})`;
+      ctx.beginPath();
+      ctx.ellipse(shadowPos.sx, shadowPos.sy, 22 * s * hgt, 10.5 * s * hgt, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     const drawStump = (idx, r = 5.2 * s) => {
       const sp = scr[idx];
@@ -1483,6 +1911,44 @@ export class Elf {
       }
     }
 
+    // Crackling lightning arcs around the elf during electric shock!
+    if (shocking) {
+      this._drawElectricArcs(ctx, scr, s);
+    }
+
+    ctx.restore();
+  }
+
+  _drawElectricArcs(ctx, scr, s) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const pairs = [[0, 4], [0, 6], [2, 8], [2, 10]];
+    for (let k = 0; k < 3; k++) {
+      const [ia, ib] = pairs[(k + Math.floor(Math.random() * pairs.length)) % pairs.length];
+      const a = scr[ia];
+      const b = scr[ib];
+      if (!a || !b) continue;
+      if (Math.hypot(b.sx - a.sx, b.sy - a.sy) > 95 * s) continue;
+      ctx.beginPath();
+      ctx.moveTo(a.sx + rand(-10, 10) * s, a.sy + rand(-10, 10) * s);
+      for (let st = 1; st < 4; st++) {
+        const f = st / 4;
+        ctx.lineTo(
+          a.sx + (b.sx - a.sx) * f + rand(-14, 14) * s,
+          a.sy + (b.sy - a.sy) * f + rand(-14, 14) * s
+        );
+      }
+      ctx.lineTo(b.sx + rand(-10, 10) * s, b.sy + rand(-10, 10) * s);
+      ctx.strokeStyle = k % 2 === 0 ? '#5ef2ff' : '#ffe866';
+      ctx.lineWidth = 4.2;
+      ctx.globalAlpha = 0.55;
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.9;
+      ctx.globalAlpha = 0.95;
+      ctx.stroke();
+    }
     ctx.restore();
   }
 }

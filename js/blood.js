@@ -5,6 +5,8 @@ import { isoToScreen } from './physics.js';
 
 const BLOOD_PALETTE = ['#cc1118', '#b50c14', '#df1c24', '#940910', '#e8292f'];
 const SPARK_PALETTE = ['#ffe066', '#ff9f1c', '#ffffff', '#ff595e'];
+const ELECTRIC_PALETTE = ['#5ef2ff', '#ffffff', '#ffe866', '#38d9ff'];
+const GLASS_PALETTE = ['#dff6ff', '#b5e8ff', '#ffffff', '#8ad2f2'];
 const FIRE_PALETTE = ['#ffea00', '#ff9e00', '#ff5400', '#e52521'];
 
 function rand(min, max) {
@@ -479,6 +481,52 @@ export class EffectsManager {
     }
   }
 
+  burstElectric3D(rx, ry, rz, count = 14) {
+    for (let i = 0; i < count && this.particles.length < 540; i++) {
+      const a = rand(0, Math.PI * 2);
+      const spd = rand(110, 380);
+      this.particles.push({
+        type: 'spark',
+        x: rx + rand(-10, 10),
+        y: ry + rand(-10, 10),
+        z: Math.max(4, rz + rand(-10, 14)),
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        vz: rand(80, 360),
+        r: rand(2.2, 4.0),
+        life: rand(0.14, 0.36),
+        maxLife: 0.36,
+        color: pick(ELECTRIC_PALETTE),
+        gravity: 520,
+      });
+    }
+  }
+
+  burstGlass3D(rx, ry, rz, dirX = 0, dirY = 0, count = 26) {
+    for (let i = 0; i < count && this.particles.length < 560; i++) {
+      const outward = Math.random() < 0.72 ? 1 : -0.35;
+      const spd = rand(140, 460);
+      const isWood = i < 4;
+      this.particles.push({
+        type: 'glass',
+        x: rx + rand(-14, 14),
+        y: ry + rand(-14, 14),
+        z: rz + rand(-24, 24),
+        vx: dirX * spd * outward + rand(-140, 140),
+        vy: dirY * spd * outward + rand(-140, 140),
+        vz: rand(40, 290),
+        r: isWood ? rand(4.5, 7.5) : rand(4.0, 9.5),
+        rot: rand(0, Math.PI * 2),
+        vrot: rand(-14, 14),
+        life: rand(0.65, 1.45),
+        maxLife: 1.45,
+        color: isWood ? '#7c431f' : pick(GLASS_PALETTE),
+        isWood,
+        gravity: 1350,
+      });
+    }
+  }
+
   emitFlame3D(rx, ry, rz, count = 2) {
     for (let i = 0; i < count && this.particles.length < 540; i++) {
       this.particles.push({
@@ -581,7 +629,7 @@ export class EffectsManager {
     });
   }
 
-  update(dt, iso, sign, door = null, doorOpen = 0, openAngle = 0) {
+  update(dt, iso, sign, door = null, doorOpen = 0, openAngle = 0, windows = null) {
     if (this.screenShake > 0.05) {
       this.screenShake *= Math.pow(0.002, dt);
     } else {
@@ -672,28 +720,38 @@ export class EffectsManager {
           }
         }
         // Back-Left wall (x <= 4)
-        if (p.x <= 4 && p.y >= 0 && p.y <= iso.roomD && p.z >= 0 && p.z <= iso.wallH) {
-          if (Math.random() < 0.78) {
-            this.splatWall(iso, 2, p.y, p.z, p.r * 1.15, p.vy * 0.2, -p.vz * 0.2, true);
-          }
-          this.particles.splice(i, 1);
-          continue;
-        }
-        // Back-Right wall (y <= 4)
-        if (p.y <= 4 && p.x >= 0 && p.x <= iso.roomW && p.z >= 0 && p.z <= iso.wallH) {
-          // If the elf door is swung open, blood hitting the open doorway flies into the dark chute!
-          if (door && doorOpen > 0.12 && this._isInsideDoorArch(door, p.x, p.z)) {
+        if (p.x <= 4 && p.x >= -6 && p.y >= 0 && p.y <= iso.roomD && p.z >= 0 && p.z <= iso.wallH) {
+          const brokenLeft = windows && windows.some(
+            (w) => w.broken && w.wall === 'left' && p.y >= w.a0 && p.y <= w.a1 && p.z >= w.z0 && p.z <= w.z1
+          );
+          if (!brokenLeft) {
+            if (Math.random() < 0.78) {
+              this.splatWall(iso, 2, p.y, p.z, p.r * 1.15, p.vy * 0.2, -p.vz * 0.2, true);
+            }
             this.particles.splice(i, 1);
             continue;
           }
-          if (Math.random() < 0.78) {
-            this.splatWall(iso, p.x, 2, p.z, p.r * 1.15, p.vx * 0.2, -p.vz * 0.2, true, door, doorOpen);
-          }
-          this.particles.splice(i, 1);
-          continue;
         }
-        // Floor splat (z <= 0)
-        if (p.z <= 0) {
+        // Back-Right wall (y <= 4)
+        if (p.y <= 4 && p.y >= -6 && p.x >= 0 && p.x <= iso.roomW && p.z >= 0 && p.z <= iso.wallH) {
+          const brokenRight = windows && windows.some(
+            (w) => w.broken && w.wall === 'right' && p.x >= w.a0 && p.x <= w.a1 && p.z >= w.z0 && p.z <= w.z1
+          );
+          if (!brokenRight) {
+            // If the elf door is swung open, blood hitting the open doorway flies into the dark chute!
+            if (door && doorOpen > 0.12 && this._isInsideDoorArch(door, p.x, p.z)) {
+              this.particles.splice(i, 1);
+              continue;
+            }
+            if (Math.random() < 0.78) {
+              this.splatWall(iso, p.x, 2, p.z, p.r * 1.15, p.vx * 0.2, -p.vz * 0.2, true, door, doorOpen);
+            }
+            this.particles.splice(i, 1);
+            continue;
+          }
+        }
+        // Floor splat (z <= 0, only over the floorboards — over the void, droplets keep falling!)
+        if (p.z <= 0 && p.x >= 0 && p.x <= iso.roomW && p.y >= 0 && p.y <= iso.roomD) {
           if (p.x >= 2 && p.x <= iso.roomW - 2 && p.y >= 2 && p.y <= iso.roomD - 2 && Math.random() < 0.78) {
             const svx = (p.vx - p.vy) * iso.isoX;
             const svy = (p.vx + p.vy) * iso.isoY;
@@ -701,6 +759,16 @@ export class EffectsManager {
           }
           this.particles.splice(i, 1);
           continue;
+        }
+      } else if (p.type === 'glass') {
+        p.rot += p.vrot * dt;
+        // Bounce glass shards lightly off interior floorboards
+        if (p.z <= 1 && p.x >= 0 && p.x <= iso.roomW && p.y >= 0 && p.y <= iso.roomD && p.vz < 0) {
+          p.z = 1;
+          p.vz = -p.vz * 0.32;
+          p.vx *= 0.68;
+          p.vy *= 0.68;
+          p.vrot *= 0.6;
         }
       } else if (p.type === 'fire') {
         p.r *= Math.pow(0.12, dt);
@@ -732,16 +800,34 @@ export class EffectsManager {
     }
   }
 
-  renderRoomSplatters(ctx, iso) {
-    // 1. Back-Left wall splatters (x = 0)
+  renderRoomSplatters(ctx, iso, windows = null) {
+    // 1. Back-Left wall splatters (x = 0, broken windows masked out!)
     ctx.save();
     ctx.transform(-iso.isoX, iso.isoY, 0, 1, iso.originX, iso.originY - iso.wallH);
+    const brokenLeft = windows ? windows.filter((w) => w.broken && w.wall === 'left') : [];
+    if (brokenLeft.length > 0) {
+      ctx.beginPath();
+      ctx.rect(0, 0, this.roomD, this.wallH);
+      for (const w of brokenLeft) {
+        ctx.rect(w.a0, this.wallH - w.z1, w.a1 - w.a0, w.z1 - w.z0);
+      }
+      ctx.clip('evenodd');
+    }
     ctx.drawImage(this.wallLeftCanvas, 0, 0, this.roomD, this.wallH);
     ctx.restore();
 
-    // 2. Back-Right wall splatters (y = 0, doorway arch masked out)
+    // 2. Back-Right wall splatters (y = 0, doorway arch & broken windows masked out!)
     ctx.save();
     ctx.transform(iso.isoX, iso.isoY, 0, 1, iso.originX, iso.originY - iso.wallH);
+    const brokenRight = windows ? windows.filter((w) => w.broken && w.wall === 'right') : [];
+    if (brokenRight.length > 0) {
+      ctx.beginPath();
+      ctx.rect(0, 0, this.roomW, this.wallH);
+      for (const w of brokenRight) {
+        ctx.rect(w.a0, this.wallH - w.z1, w.a1 - w.a0, w.z1 - w.z0);
+      }
+      ctx.clip('evenodd');
+    }
     ctx.drawImage(this.wallRightCanvas, 0, 0, this.roomW, this.wallH);
     ctx.restore();
 
@@ -752,8 +838,14 @@ export class EffectsManager {
     ctx.restore();
   }
 
-  renderParticles(ctx, iso) {
+  renderParticles(ctx, iso, layer = 'all') {
     for (const p of this.particles) {
+      if (layer !== 'all') {
+        const behind = (p.x < -1 && p.y <= iso.roomD + 4) || (p.y < -1 && p.x <= iso.roomW + 4);
+        if (layer === 'behind' && !behind) continue;
+        if (layer === 'front' && behind) continue;
+      }
+
       const alpha = Math.min(1, p.life / (p.maxLife * 0.35));
       const scr = isoToScreen(iso, p.x, p.y, p.z);
       const svx = (p.vx - p.vy) * iso.isoX;
@@ -779,6 +871,23 @@ export class EffectsManager {
         ctx.beginPath();
         ctx.moveTo(scr.sx, scr.sy);
         ctx.lineTo(scr.sx - svx * 0.03, scr.sy - svy * 0.03);
+        ctx.stroke();
+      } else if (p.type === 'glass') {
+        ctx.translate(scr.sx, scr.sy);
+        ctx.rotate(p.rot);
+        ctx.fillStyle = p.color;
+        ctx.strokeStyle = '#2a1710';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        if (p.isWood) {
+          ctx.rect(-p.r, -p.r * 0.25, p.r * 2, p.r * 0.5);
+        } else {
+          ctx.moveTo(0, -p.r);
+          ctx.lineTo(p.r * 0.78, p.r * 0.65);
+          ctx.lineTo(-p.r * 0.62, p.r * 0.45);
+          ctx.closePath();
+        }
+        ctx.fill();
         ctx.stroke();
       } else {
         ctx.fillStyle = p.color;

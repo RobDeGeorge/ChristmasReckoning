@@ -181,15 +181,97 @@ try {
   const sawElf = sMid.elves.find((e) => e.alive && !e.onFire) || sMid.elves[1];
   await drag(sawElf.x * sc, sawElf.y * sc, sawScr.sx * sc, sawScr.sy * sc, 10, 16);
   await sleep(220);
+
+  // Drag an elf into the Electrified Christmas Tree!
+  const sTree0 = await evalJS('window.__WORKSHOP__.getState()');
+  const tree = sTree0.layout.tree;
+  const treeScr = isoProj(sTree0.layout.iso, tree.x, tree.y, tree.centerZ);
+  const treeElf = sTree0.elves.find((e) => e.alive && !e.onFire) || sTree0.elves[2];
+  await drag(treeElf.x * sc, treeElf.y * sc, treeScr.sx * sc, treeScr.sy * sc, 10, 16);
+  await sleep(80);
+  const sTree1 = await evalJS('window.__WORKSHOP__.getState()');
+  assert(sTree1.treeShock > 0 || sTree1.elves.some((e) => e.shockTimer > 0), 'expected Christmas tree to shock elf');
+  await shot('desktop-shock');
+  await sleep(200);
+
+  // Drag an elf onto the Toy Crusher Press (hold briefly over anvil bed so it doesn't fling past)!
+  const sPress0 = await evalJS('window.__WORKSHOP__.getState()');
+  const press = sPress0.layout.press;
+  const pressScr = isoProj(sPress0.layout.iso, press.centerX, press.centerY, press.bedZ + 20);
+  const pressElf = sPress0.elves.find((e) => e.alive && !e.onFire && e.shockTimer === 0 && e.overFloor) || sPress0.elves[3];
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pressElf.x * sc, y: pressElf.y * sc });
+  await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: pressElf.x * sc, y: pressElf.y * sc, button: 'left', clickCount: 1 });
+  for (let i = 1; i <= 10; i++) {
+    const t = i / 10;
+    await cdp('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      x: pressElf.x * sc + (pressScr.sx * sc - pressElf.x * sc) * t,
+      y: pressElf.y * sc + (pressScr.sy * sc - pressElf.y * sc) * t,
+      buttons: 1,
+    });
+    await sleep(16);
+  }
+  await sleep(90);
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pressScr.sx * sc, y: pressScr.sy * sc, button: 'left', clickCount: 1 });
+  await sleep(220);
+  const sPress1 = await evalJS('window.__WORKSHOP__.getState()');
+  assert(
+    sPress1.pressState !== 'idle' || sPress1.elves.some((e) => e.crushedFlat),
+    `expected Toy Crusher Press to slam elf, state=${sPress1.pressState}`
+  );
+  await shot('desktop-press');
+
+  // Throw an elf out the Back-Left Window!
+  const sWin0 = await evalJS('window.__WORKSHOP__.getState()');
+  const leftWin = sWin0.layout.windows.find((w) => w.id === 'left');
+  const winScr = isoProj(sWin0.layout.iso, 0, (leftWin.a0 + leftWin.a1) * 0.5, (leftWin.z0 + leftWin.z1) * 0.5);
+  const winElf = sWin0.elves.find((e) => e.alive && e.overFloor) || sWin0.elves[0];
+  await drag(winElf.x * sc, winElf.y * sc, winScr.sx * sc, winScr.sy * sc, 6, 12);
+  await sleep(160);
+  const sWin1 = await evalJS('window.__WORKSHOP__.getState()');
+  assert(sWin1.windows.find((w) => w.id === 'left').broken, 'expected left window to shatter when elf thrown through it');
+  await shot('desktop-window');
+
+  // Lift an elf out into the 2.5D Isometric Void (open front-right cutaway edge) and drop them!
+  const sVoid0 = await evalJS('window.__WORKSHOP__.getState()');
+  const voidElf = sVoid0.elves.find((e) => e.alive && e.overFloor && e.y > 320) ||
+    sVoid0.elves.find((e) => e.alive && e.overFloor) ||
+    sVoid0.elves[0];
+  const voidTargetX = 960;
+  const voidTargetY = 630;
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: voidElf.x * sc, y: voidElf.y * sc });
+  await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: voidElf.x * sc, y: voidElf.y * sc, button: 'left', clickCount: 1 });
+  for (let i = 1; i <= 10; i++) {
+    const t = i / 10;
+    await cdp('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      x: voidElf.x * sc + (voidTargetX - voidElf.x * sc) * t,
+      y: voidElf.y * sc + (voidTargetY - voidElf.y * sc) * t,
+      buttons: 1,
+    });
+    await sleep(16);
+  }
+  await sleep(120);
+  const sVoidHeld = await evalJS('window.__WORKSHOP__.getState()');
+  assert(sVoidHeld.elves.some((e) => !e.overFloor), 'expected elf to be lifted out into the 2.5D isometric void');
+  await shot('desktop-void-lift');
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: voidTargetX, y: voidTargetY, button: 'left', clickCount: 1 });
+  await sleep(320);
+  const sVoidDrop = await evalJS('window.__WORKSHOP__.getState()');
+  assert(
+    sVoidDrop.elves.some((e) => e.voidFalling || e.z < -30) || sVoidDrop.casualties > sVoidHeld.casualties,
+    'expected elf dropped in the void to plummet downward'
+  );
   await shot('desktop-action');
 
-  // Test More Elves + Tidy Up
+  // Test More Elves + Tidy Up (should also repair windows & reset press!)
   await evalJS('document.getElementById("btn-spawn").click()');
   await sleep(150);
   await evalJS('document.getElementById("btn-clean").click()');
   await sleep(150);
   const sClean = await evalJS('window.__WORKSHOP__.getState()');
   assert(sClean.casualties === 0 && sClean.aliveCount === 7, 'Tidy Up should reset casualties and elves');
+  assert(sClean.windows.every((w) => !w.broken), 'Tidy Up should repair broken windows');
 
   // 2. Portrait Mobile (390x844) with touch emulation
   await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });

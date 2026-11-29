@@ -35,6 +35,21 @@ export class WorkshopScene {
     this.doorOpen = 0;
     this.doorHold = 0;
 
+    // Electrified Christmas tree flash timer
+    this.treeShock = 0;
+
+    // Breakable isometric back windows
+    this.windows = [
+      { id: 'left', wall: 'left', a0: 360, a1: 468, z0: 92, z1: 186, hasMoon: true, broken: false },
+      { id: 'right', wall: 'right', a0: 204, a1: 306, z0: 96, z1: 186, hasMoon: false, broken: false },
+    ];
+
+    // Giant Spring-Loaded Toy Crusher Press state machine
+    this.pressState = 'idle'; // 'idle' | 'arming' | 'slamming' | 'holding' | 'rising'
+    this.pressTimer = 0;
+    this.pressRamZ = 78;
+    this.pressCooldown = 0;
+
     // Hidden-until-first-kill swinging incident counter plaque
     this.casualties = 0;
     this.plaqueDrop = 0;
@@ -43,6 +58,38 @@ export class WorkshopScene {
     this.plaqueTiltVel = 0;
 
     this.paperPattern = null;
+  }
+
+  triggerTreeShock() {
+    this.treeShock = Math.max(this.treeShock, 0.58);
+  }
+
+  breakWindow(id) {
+    const win = this.windows.find((w) => w.id === id);
+    if (win && !win.broken) {
+      win.broken = true;
+      return true;
+    }
+    return false;
+  }
+
+  resetWindows() {
+    for (const w of this.windows) w.broken = false;
+  }
+
+  triggerPress(audio) {
+    if (this.pressState !== 'idle' || this.pressCooldown > 0) return false;
+    this.pressState = 'arming';
+    this.pressTimer = 0.13;
+    if (audio) audio.playPressArm();
+    return true;
+  }
+
+  resetPress() {
+    this.pressState = 'idle';
+    this.pressTimer = 0;
+    this.pressRamZ = 78;
+    this.pressCooldown = 0;
   }
 
   get doorOpenVisual() {
@@ -149,8 +196,8 @@ export class WorkshopScene {
       roomH,
     };
 
-    // Cozy Christmas Tree in the back corner
-    const tree = { x: 58, y: 58, r: 34 };
+    // HAZARD 4: High-Voltage Electrified Christmas Tree in the back corner!
+    const tree = { x: 58, y: 58, r: 36, h: 124, centerZ: 56 };
 
     // HAZARD 1: Roaring Isometric Stone Fireplace along Back-Left wall (x = 0)
     const fireplace = {
@@ -185,30 +232,46 @@ export class WorkshopScene {
       { x: 134, y: 404, baseZ: 26, tipZ: 88 },
     ];
 
-    // North Pole Arched "ELVES" Chute Door on Back-Right wall (y = 0)
+    // North Pole Arched "ELVES" Chute Door on Back-Right wall (y = 0), tucked left near the tree
     const door = {
-      x0: 132,
-      x1: 214,
+      x0: 106,
+      x1: 188,
       y: 0,
       h: 96,
-      spawnX: 173,
+      spawnX: 147,
       spawnY: 36,
     };
 
-    // HAZARD 2: Carpenter's Workbench + Spinning Circular "TOY SAW" on Back-Right wall
+    // HAZARD 2: Carpenter's Workbench + Spinning Circular "TOY SAW" scooted left along Back-Right wall
     const workbench = {
-      x0: 274,
-      x1: 472,
+      x0: 210,
+      x1: 396,
       y0: 18,
-      y1: 126,
+      y1: 124,
       topZ: 68,
     };
 
     const sawblade = {
-      x: 344,
-      y: 74,
+      x: 276,
+      y: 72,
       z: 68,
       r: 34,
+    };
+
+    // HAZARD 5: Giant Spring-Loaded Toy Crusher Press ("CRUSH!") in the top-right corner beside the workbench
+    const press = {
+      x0: 416,
+      x1: 502,
+      y0: 22,
+      y1: 108,
+      bedZ: 20,
+      topZ: 118,
+      ramOpenZ: 78,
+      ramClosedZ: 21,
+      ramH: 25,
+      centerX: 459,
+      centerY: 65,
+      centerZ: 44,
     };
 
     // Safe central floor region for walking elves (avoids hazards until grabbed/bowled!)
@@ -231,6 +294,8 @@ export class WorkshopScene {
       fireplace,
       spikeBox,
       spikes,
+      press,
+      windows: this.windows,
       door,
       workbench,
       sawblade,
@@ -242,8 +307,54 @@ export class WorkshopScene {
     };
   }
 
-  update(dt) {
+  update(dt, onPressSlam = null) {
     this.sawAngle += dt * 21;
+    if (this.treeShock > 0) {
+      this.treeShock = Math.max(0, this.treeShock - dt);
+    }
+    if (this.pressCooldown > 0) {
+      this.pressCooldown = Math.max(0, this.pressCooldown - dt);
+    }
+
+    // Spring-Loaded Toy Crusher Press state machine
+    if (this.pressState === 'arming') {
+      this.pressTimer -= dt;
+      this.pressRamZ = 78 + Math.sin(this.pressTimer * 95) * 2.4 + 2.5;
+      if (this.pressTimer <= 0) {
+        this.pressState = 'slamming';
+        this.pressTimer = 0.062;
+      }
+    } else if (this.pressState === 'slamming') {
+      this.pressTimer -= dt;
+      const frac = 1 - Math.max(0, this.pressTimer / 0.062);
+      const ease = frac * frac;
+      this.pressRamZ = 80.5 + (21 - 80.5) * ease;
+      if (this.pressTimer <= 0) {
+        this.pressRamZ = 21;
+        this.pressState = 'holding';
+        this.pressTimer = 0.46;
+        if (onPressSlam) onPressSlam();
+      }
+    } else if (this.pressState === 'holding') {
+      this.pressRamZ = 21;
+      this.pressTimer -= dt;
+      if (this.pressTimer <= 0) {
+        this.pressState = 'rising';
+        this.pressTimer = 0.85;
+      }
+    } else if (this.pressState === 'rising') {
+      this.pressTimer -= dt;
+      const frac = 1 - Math.max(0, this.pressTimer / 0.85);
+      const smooth = frac * frac * (3 - 2 * frac);
+      this.pressRamZ = 21 + (78 - 21) * smooth;
+      if (this.pressTimer <= 0) {
+        this.pressRamZ = 78;
+        this.pressState = 'idle';
+        this.pressCooldown = 0.25;
+      }
+    } else {
+      this.pressRamZ = 78;
+    }
     if (this.doorHold > 0) {
       this.doorHold = Math.max(0, this.doorHold - dt);
       this.doorOpen = Math.min(1, this.doorOpen + dt * 4.8);
@@ -358,13 +469,26 @@ export class WorkshopScene {
     ctx.globalAlpha = 1;
   }
 
-  // Layer 1: Starry backdrop + Isometric cutaway room shell, floor, rug, back walls, windows, doorframe, fairy lights
-  renderRoomShell(ctx, layout, time) {
-    const { worldW, worldH, iso, fireplace, door, workbench } = layout;
+  // Helper: trace a projected isometric polygon path (without beginPath, for evenodd cutouts)
+  _tracePoly(ctx, iso, pts) {
+    for (let i = 0; i < pts.length; i++) {
+      const p = isoToScreen(iso, pts[i][0], pts[i][1], pts[i][2] || 0);
+      if (i === 0) ctx.moveTo(p.sx, p.sy);
+      else ctx.lineTo(p.sx, p.sy);
+    }
+    ctx.closePath();
+  }
+
+  // Layer 1: Isometric cutaway room shell, floor, rug, back walls (with broken-window cutouts!),
+  // windows, doorframe, fairy lights. (Backdrop can be pre-rendered for behind-room void elves!)
+  renderRoomShell(ctx, layout, time, skipBackdrop = false) {
+    const { worldW, worldH, iso, fireplace, door, workbench, windows } = layout;
     const { roomW, roomD, wallH } = iso;
 
     // 1. Cozy snowy midnight North Pole diorama backdrop
-    this.renderBackdrop(ctx, layout, time);
+    if (!skipBackdrop) {
+      this.renderBackdrop(ctx, layout, time);
+    }
 
     // Soft floating drop shadow under the isometric diorama slab
     ctx.save();
@@ -384,7 +508,10 @@ export class WorkshopScene {
     ], '#542d15', INK, 3);
 
     // 3. Isometric Back Walls (Back-Left: x = 0, Back-Right: y = 0) with wall thickness!
+    // Broken windows punch true transparent holes through the walls so the starry void & falling elves show through!
     const wallT = 16;
+    const brokenLeftWins = (windows || []).filter((w) => w.wall === 'left' && w.broken);
+    const brokenRightWins = (windows || []).filter((w) => w.wall === 'right' && w.broken);
 
     // Back-Left Wall face (x = 0)
     const blTop = isoToScreen(iso, 0, 0, wallH);
@@ -393,20 +520,19 @@ export class WorkshopScene {
     blGrad.addColorStop(0, '#c2844d');
     blGrad.addColorStop(0.55, '#d8a46c');
     blGrad.addColorStop(1, '#ba7c47');
+
+    ctx.save();
+    if (brokenLeftWins.length > 0) {
+      ctx.beginPath();
+      this._tracePoly(ctx, iso, [[0, 0, 0], [0, roomD, 0], [0, roomD, wallH], [0, 0, wallH]]);
+      for (const w of brokenLeftWins) {
+        this._tracePoly(ctx, iso, [[0, w.a0, w.z0], [0, w.a1, w.z0], [0, w.a1, w.z1], [0, w.a0, w.z1]]);
+      }
+      ctx.clip('evenodd');
+    }
     this._poly(ctx, iso, [
       [0, 0, 0], [0, roomD, 0], [0, roomD, wallH], [0, 0, wallH],
     ], blGrad, INK, 3);
-
-    // Back-Right Wall face (y = 0) — slightly warmer/brighter lit!
-    const brGrad = ctx.createLinearGradient(blTop.sx, blTop.sy, isoToScreen(iso, roomW, 0, 0).sx, isoToScreen(iso, roomW, 0, 0).sy);
-    brGrad.addColorStop(0, '#d2955c');
-    brGrad.addColorStop(0.55, '#e5b57e');
-    brGrad.addColorStop(1, '#c98c53');
-    this._poly(ctx, iso, [
-      [0, 0, 0], [roomW, 0, 0], [roomW, 0, wallH], [0, 0, wallH],
-    ], brGrad, INK, 3);
-
-    // Vertical timber plank seams on both back walls
     ctx.strokeStyle = 'rgba(72, 38, 18, 0.28)';
     ctx.lineWidth = 2;
     for (let y = 52; y < roomD; y += 52) {
@@ -414,11 +540,38 @@ export class WorkshopScene {
       const b = isoToScreen(iso, 0, y, wallH);
       ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke();
     }
+    ctx.restore();
+
+    // Back-Right Wall face (y = 0) — slightly warmer/brighter lit!
+    const brGrad = ctx.createLinearGradient(blTop.sx, blTop.sy, isoToScreen(iso, roomW, 0, 0).sx, isoToScreen(iso, roomW, 0, 0).sy);
+    brGrad.addColorStop(0, '#d2955c');
+    brGrad.addColorStop(0.55, '#e5b57e');
+    brGrad.addColorStop(1, '#c98c53');
+
+    ctx.save();
+    if (brokenRightWins.length > 0) {
+      ctx.beginPath();
+      this._tracePoly(ctx, iso, [[0, 0, 0], [roomW, 0, 0], [roomW, 0, wallH], [0, 0, wallH]]);
+      for (const w of brokenRightWins) {
+        this._tracePoly(ctx, iso, [[w.a0, 0, w.z0], [w.a1, 0, w.z0], [w.a1, 0, w.z1], [w.a0, 0, w.z1]]);
+      }
+      ctx.clip('evenodd');
+    }
+    this._poly(ctx, iso, [
+      [0, 0, 0], [roomW, 0, 0], [roomW, 0, wallH], [0, 0, wallH],
+    ], brGrad, INK, 3);
+    ctx.strokeStyle = 'rgba(72, 38, 18, 0.28)';
+    ctx.lineWidth = 2;
     for (let x = 52; x < roomW; x += 52) {
       const a = isoToScreen(iso, x, 0, 0);
       const b = isoToScreen(iso, x, 0, wallH);
       ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke();
     }
+    ctx.restore();
+
+    // Crisp outer borders for back walls
+    this._poly(ctx, iso, [[0, 0, 0], [0, roomD, 0], [0, roomD, wallH], [0, 0, wallH]], null, INK, 3);
+    this._poly(ctx, iso, [[0, 0, 0], [roomW, 0, 0], [roomW, 0, wallH], [0, 0, wallH]], null, INK, 3);
 
     // Cozy wainscoting lower panels along both back walls
     const wainH = 74;
@@ -513,13 +666,12 @@ export class WorkshopScene {
 
     ctx.restore();
 
-    // 5. Wall Fixtures: Frosty Isometric Windows, Toy Shelf, Elf Chute Door & Fairy Lights!
-    // Back-Left Window (between fireplace and front-left edge)
-    this._drawIsoWindow(ctx, iso, 'left', 360, 468, 92, 186, time, true);
-    // Back-Right Window (between chute door & workbench)
-    this._drawIsoWindow(ctx, iso, 'right', 250, 355, 96, 186, time, false);
-    // Wall Toy Shelf above workbench right side
-    this._drawIsoWallShelf(ctx, iso, workbench.x0 + 102, workbench.x1 - 12, 134);
+    // 5. Wall Fixtures: Frosty Breakable Isometric Windows, Toy Shelf, Elf Chute Door & Fairy Lights!
+    for (const win of windows || this.windows) {
+      this._drawIsoWindow(ctx, iso, win, time);
+    }
+    // Wall Toy Shelf above workbench right side (between Back-Right Window and Toy Crusher Press)
+    this._drawIsoWallShelf(ctx, iso, workbench.x0 + 104, workbench.x1 + 2, 134);
     // North Pole Arched "ELVES" Chute Door frame & dark opening on Back-Right wall
     this._drawIsoElfDoorFrame(ctx, iso, door);
     // Twinkling Fairy Lights along top of both back walls
@@ -533,8 +685,10 @@ export class WorkshopScene {
     }
   }
 
-  _drawIsoWindow(ctx, iso, wall, a0, a1, z0, z1, time, hasMoon) {
+  _drawIsoWindow(ctx, iso, win, time) {
+    const { wall, a0, a1, z0, z1, hasMoon, broken } = win;
     const pt = (a, z) => (wall === 'left' ? isoToScreen(iso, 0, a, z) : isoToScreen(iso, a, 0, z));
+    const wPt = (u, v) => pt(a0 + (a1 - a0) * u, z0 + (z1 - z0) * v);
     const p00 = pt(a0, z0);
     const p10 = pt(a1, z0);
     const p11 = pt(a1, z1);
@@ -548,72 +702,130 @@ export class WorkshopScene {
     ctx.lineTo(p01.sx, p01.sy);
     ctx.closePath();
 
-    // Clipped starry snowy night sky
+    // Clipped interior (intact snowy pane OR open shattered hole to starry backdrop!)
     ctx.save();
     ctx.clip();
-    const minY = Math.min(p01.sy, p11.sy);
-    const maxY = Math.max(p00.sy, p10.sy);
-    const sky = ctx.createLinearGradient(0, minY, 0, maxY);
-    sky.addColorStop(0, '#142042');
-    sky.addColorStop(1, '#29487a');
-    ctx.fillStyle = sky;
-    ctx.fill();
 
-    // Helper: bilinear interpolate inside window quad (u in 0..1 across width, v in 0..1 bottom->top)
-    const wPt = (u, v) => pt(a0 + (a1 - a0) * u, z0 + (z1 - z0) * v);
+    if (!broken) {
+      const minY = Math.min(p01.sy, p11.sy);
+      const maxY = Math.max(p00.sy, p10.sy);
+      const sky = ctx.createLinearGradient(0, minY, 0, maxY);
+      sky.addColorStop(0, '#142042');
+      sky.addColorStop(1, '#29487a');
+      ctx.fillStyle = sky;
+      ctx.fill();
 
-    // Stars
-    ctx.fillStyle = '#fff5b8';
-    for (const [su, sv] of [[0.22, 0.78], [0.74, 0.80], [0.50, 0.64], [0.80, 0.50], [0.26, 0.44]]) {
-      const sp = wPt(su, sv);
-      const r = Math.max(0.8, 1.3 + Math.sin(time * 3.2 + su * 9) * 0.7);
-      ctx.beginPath(); ctx.arc(sp.sx, sp.sy, r, 0, Math.PI * 2); ctx.fill();
-    }
+      // Stars
+      ctx.fillStyle = '#fff5b8';
+      for (const [su, sv] of [[0.22, 0.78], [0.74, 0.80], [0.50, 0.64], [0.80, 0.50], [0.26, 0.44]]) {
+        const sp = wPt(su, sv);
+        const r = Math.max(0.8, 1.3 + Math.sin(time * 3.2 + su * 9) * 0.7);
+        ctx.beginPath(); ctx.arc(sp.sx, sp.sy, r, 0, Math.PI * 2); ctx.fill();
+      }
 
-    // Crescent moon
-    if (hasMoon) {
-      const mp = wPt(0.32, 0.72);
-      ctx.fillStyle = '#ffe98a';
-      ctx.beginPath(); ctx.arc(mp.sx, mp.sy, 11, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#1b2c54';
-      ctx.beginPath(); ctx.arc(mp.sx + 4, mp.sy - 2, 9.5, 0, Math.PI * 2); ctx.fill();
-    }
+      // Crescent moon
+      if (hasMoon) {
+        const mp = wPt(0.32, 0.72);
+        ctx.fillStyle = '#ffe98a';
+        ctx.beginPath(); ctx.arc(mp.sx, mp.sy, 11, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#1b2c54';
+        ctx.beginPath(); ctx.arc(mp.sx + 4, mp.sy - 2, 9.5, 0, Math.PI * 2); ctx.fill();
+      }
 
-    // Snowy hill at bottom of pane
-    const h0 = wPt(0, 0);
-    const h1 = wPt(1, 0);
-    const h2 = wPt(1, 0.24);
-    const hm = wPt(0.5, 0.30);
-    const h3 = wPt(0, 0.22);
-    ctx.fillStyle = '#d8ebfa';
-    ctx.beginPath();
-    ctx.moveTo(h0.sx, h0.sy);
-    ctx.lineTo(h3.sx, h3.sy);
-    ctx.quadraticCurveTo(hm.sx, hm.sy, h2.sx, h2.sy);
-    ctx.lineTo(h1.sx, h1.sy);
-    ctx.closePath();
-    ctx.fill();
+      // Snowy hill at bottom of pane
+      const h0 = wPt(0, 0);
+      const h1 = wPt(1, 0);
+      const h2 = wPt(1, 0.24);
+      const hm = wPt(0.5, 0.30);
+      const h3 = wPt(0, 0.22);
+      ctx.fillStyle = '#d8ebfa';
+      ctx.beginPath();
+      ctx.moveTo(h0.sx, h0.sy);
+      ctx.lineTo(h3.sx, h3.sy);
+      ctx.quadraticCurveTo(hm.sx, hm.sy, h2.sx, h2.sy);
+      ctx.lineTo(h1.sx, h1.sy);
+      ctx.closePath();
+      ctx.fill();
 
-    // Animated falling snow inside window
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
-    for (let i = 0; i < 20; i++) {
-      const sf = this.snowflakes[i];
-      const sp = wPt((sf.u + Math.sin(time * 1.4 + sf.drift) * 0.04 + 1) % 1, 1 - sf.v);
-      ctx.beginPath(); ctx.arc(sp.sx, sp.sy, sf.r * 0.85, 0, Math.PI * 2); ctx.fill();
+      // Animated falling snow inside intact window
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+      for (let i = 0; i < 20; i++) {
+        const sf = this.snowflakes[i];
+        const sp = wPt((sf.u + Math.sin(time * 1.4 + sf.drift) * 0.04 + 1) % 1, 1 - sf.v);
+        ctx.beginPath(); ctx.arc(sp.sx, sp.sy, sf.r * 0.85, 0, Math.PI * 2); ctx.fill();
+      }
+
+      // Subtle glass sheen diagonal streak
+      const g1 = wPt(0.14, 0.88), g2 = wPt(0.34, 0.88), g3 = wPt(0.16, 0.56), g4 = wPt(0.06, 0.56);
+      ctx.fillStyle = 'rgba(220, 245, 255, 0.14)';
+      ctx.beginPath();
+      ctx.moveTo(g1.sx, g1.sy); ctx.lineTo(g2.sx, g2.sy);
+      ctx.lineTo(g3.sx, g3.sy); ctx.lineTo(g4.sx, g4.sy);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      // BROKEN WINDOW: True transparent opening to the starry void + blowing snow + jagged glass shards!
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.82)';
+      for (let i = 0; i < 14; i++) {
+        const sf = this.snowflakes[i];
+        const sp = wPt((sf.u + time * 0.12 + Math.sin(time * 2.6 + sf.drift) * 0.07) % 1, 1 - sf.v);
+        ctx.beginPath(); ctx.arc(sp.sx, sp.sy, sf.r * 0.9, 0, Math.PI * 2); ctx.fill();
+      }
+
+      // Jagged glass shards clinging to all 4 inner edges of the broken frame
+      const shardSets = [
+        [[0.0, 0.96], [0.16, 0.98], [0.10, 0.78]],
+        [[0.16, 0.98], [0.34, 0.98], [0.27, 0.86]],
+        [[0.68, 0.98], [0.96, 0.98], [0.85, 0.76]],
+        [[0.98, 0.95], [0.98, 0.68], [0.82, 0.76]],
+        [[0.98, 0.34], [0.98, 0.02], [0.78, 0.16]],
+        [[0.78, 0.02], [0.54, 0.02], [0.66, 0.17]],
+        [[0.26, 0.02], [0.02, 0.02], [0.14, 0.22]],
+        [[0.02, 0.22], [0.02, 0.56], [0.17, 0.42]],
+      ];
+      ctx.fillStyle = 'rgba(205, 240, 255, 0.72)';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1.6;
+      ctx.lineJoin = 'round';
+      for (const tri of shardSets) {
+        const s0 = wPt(tri[0][0], tri[0][1]);
+        const s1 = wPt(tri[1][0], tri[1][1]);
+        const s2 = wPt(tri[2][0], tri[2][1]);
+        ctx.beginPath();
+        ctx.moveTo(s0.sx, s0.sy); ctx.lineTo(s1.sx, s1.sy); ctx.lineTo(s2.sx, s2.sy);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
     }
     ctx.restore();
 
-    // Window wooden mullions
+    // Window wooden mullions (intact cross vs snapped stubs!)
     const midA = (a0 + a1) * 0.5;
     const midZ = (z0 + z1) * 0.5;
     ctx.strokeStyle = '#7c431f';
     ctx.lineWidth = 5;
-    const v0 = pt(midA, z0), v1 = pt(midA, z1);
-    const hL = pt(a0, midZ), hR = pt(a1, midZ);
-    ctx.beginPath();
-    ctx.moveTo(v0.sx, v0.sy); ctx.lineTo(v1.sx, v1.sy);
-    ctx.moveTo(hL.sx, hL.sy); ctx.lineTo(hR.sx, hR.sy);
-    ctx.stroke();
+    ctx.lineCap = 'butt';
+    if (!broken) {
+      const v0 = pt(midA, z0), v1 = pt(midA, z1);
+      const hL = pt(a0, midZ), hR = pt(a1, midZ);
+      ctx.beginPath();
+      ctx.moveTo(v0.sx, v0.sy); ctx.lineTo(v1.sx, v1.sy);
+      ctx.moveTo(hL.sx, hL.sy); ctx.lineTo(hR.sx, hR.sy);
+      ctx.stroke();
+    } else {
+      const stubs = [
+        [wPt(0.5, 0), wPt(0.5, 0.14)],
+        [wPt(0.5, 1), wPt(0.5, 0.86)],
+        [wPt(0, 0.5), wPt(0.14, 0.5)],
+        [wPt(1, 0.5), wPt(0.87, 0.5)],
+      ];
+      ctx.beginPath();
+      for (const [s0, s1] of stubs) {
+        ctx.moveTo(s0.sx, s0.sy); ctx.lineTo(s1.sx, s1.sy);
+      }
+      ctx.stroke();
+    }
 
     // Chunky wooden outer frame
     ctx.strokeStyle = '#7c431f';
@@ -856,7 +1068,7 @@ export class WorkshopScene {
   // ---- Depth-Sorted 3D Isometric Furniture & Hazards ----
   // Returns renderable entries `{ depth, draw(ctx) }` merged with elves for proper occlusion!
   getDepthRenderables(layout, time) {
-    const { iso, tree, fireplace, spikeBox, spikes, workbench, sawblade } = layout;
+    const { iso, tree, fireplace, spikeBox, spikes, press, workbench, sawblade } = layout;
     return [
       {
         depth: tree.x + tree.y,
@@ -871,15 +1083,110 @@ export class WorkshopScene {
         draw: (ctx) => this._drawIsoSpikes(ctx, iso, spikeBox, spikes, time),
       },
       {
+        // Press anvil bed & back columns draw BEHIND elves resting on the bed!
+        depth: press.x0 + press.y0 + 18,
+        draw: (ctx) => this._drawIsoPressBack(ctx, iso, press, time),
+      },
+      {
+        // Press front columns, springs & heavy falling ram draw IN FRONT OF elves inside!
+        depth: press.x1 + press.y1 + 24,
+        draw: (ctx) => this._drawIsoPressFront(ctx, iso, press, time),
+      },
+      {
         depth: (workbench.x0 + workbench.x1) * 0.5 + workbench.y1,
         draw: (ctx) => this._drawIsoWorkbenchAndSaw(ctx, iso, workbench, sawblade),
       },
     ];
   }
 
+  _drawLightningBolt(ctx, x1, y1, x2, y2, segs = 5, jitter = 8, color = '#5ef2ff', lw = 2.4) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    for (let i = 1; i < segs; i++) {
+      const f = i / segs;
+      const mx = x1 + (x2 - x1) * f + (Math.random() - 0.5) * jitter * 2;
+      const my = y1 + (y2 - y1) * f + (Math.random() - 0.5) * jitter * 2;
+      ctx.lineTo(mx, my);
+    }
+    ctx.lineTo(x2, y2);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lw + 2.5;
+    ctx.globalAlpha = 0.45;
+    ctx.stroke();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = lw;
+    ctx.globalAlpha = 0.95;
+    ctx.stroke();
+    ctx.restore();
+  }
+
   _drawIsoTree(ctx, iso, tree, time) {
     const base = isoToScreen(iso, tree.x, tree.y, 0);
+    const shocking = this.treeShock > 0;
+    const ambientZap = !shocking && Math.sin(time * 3.7) > 0.94;
+    const jx = shocking ? (Math.random() - 0.5) * 4.5 : 0;
+    const jy = shocking ? (Math.random() - 0.5) * 3.0 : 0;
+
     ctx.save();
+
+    // Wall outlet & sketchy frayed power cord on Back-Left wall feeding the Christmas tree!
+    const outlet = isoToScreen(iso, 2, tree.y + 18, 22);
+    ctx.fillStyle = '#f4d39e';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(outlet.sx - 6, outlet.sy - 8, 12, 15, 3);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = INK;
+    ctx.fillRect(outlet.sx - 3, outlet.sy - 4, 2, 4);
+    ctx.fillRect(outlet.sx + 1, outlet.sy - 4, 2, 4);
+    // Looping power cord from outlet to tree trunk
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(outlet.sx, outlet.sy + 2);
+    ctx.quadraticCurveTo((outlet.sx + base.sx) * 0.5 - 6, base.sy + 14, base.sx - 4, base.sy - 4);
+    ctx.stroke();
+
+    // Tiny yellow lightning-bolt hazard tag perched near tree base
+    const tagP = isoToScreen(iso, tree.x + 28, tree.y + 24, 10);
+    ctx.save();
+    ctx.translate(tagP.sx, tagP.sy);
+    ctx.fillStyle = shocking ? '#5ef2ff' : '#ffe066';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, -11);
+    ctx.lineTo(11, 7);
+    ctx.lineTo(-11, 7);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.moveTo(1, -6); ctx.lineTo(-3, 1); ctx.lineTo(0.5, 1); ctx.lineTo(-1, 5.5); ctx.lineTo(3.5, -1); ctx.lineTo(0, -1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // Electric glow aura when shocking an elf!
+    if (shocking || ambientZap) {
+      const aura = ctx.createRadialGradient(base.sx, base.sy - 56, 12, base.sx, base.sy - 56, shocking ? 76 : 48);
+      aura.addColorStop(0, shocking ? 'rgba(94, 242, 255, 0.55)' : 'rgba(94, 242, 255, 0.22)');
+      aura.addColorStop(1, 'rgba(94, 242, 255, 0)');
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(base.sx, base.sy - 56, shocking ? 76 : 48, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.translate(jx, jy);
+
     // Floor shadow
     ctx.fillStyle = 'rgba(42, 23, 16, 0.25)';
     ctx.beginPath();
@@ -903,7 +1210,9 @@ export class WorkshopScene {
     ];
     const ornCols = ['#e6392f', '#ffe066', '#4da6ff', '#ffffff'];
     tiers.forEach((tr, ti) => {
-      ctx.fillStyle = ti === 0 ? '#2b7a3d' : ti === 1 ? '#348c46' : '#3ea052';
+      ctx.fillStyle = shocking && Math.floor(time * 24) % 2 === 0
+        ? '#58c7a0'
+        : (ti === 0 ? '#2b7a3d' : ti === 1 ? '#348c46' : '#3ea052');
       ctx.strokeStyle = INK;
       ctx.lineWidth = 2.6;
       ctx.lineJoin = 'round';
@@ -915,22 +1224,33 @@ export class WorkshopScene {
       ctx.fill();
       ctx.stroke();
 
-      // Ornaments
+      // Draped live wire strand across each tier
+      ctx.strokeStyle = 'rgba(42, 23, 16, 0.65)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(base.sx - tr.w * 0.68, base.sy + tr.y - 12);
+      ctx.quadraticCurveTo(base.sx, base.sy + tr.y + 2, base.sx + tr.w * 0.68, base.sy + tr.y - 12);
+      ctx.stroke();
+
+      // Glowing ornaments / hot bulbs
       for (let i = -1; i <= 1; i++) {
         const ox = base.sx + i * tr.w * 0.45;
         const oy = base.sy + tr.y - 6 - (i === 0 ? 6 : 0);
-        ctx.fillStyle = ornCols[(ti + i + 4) % ornCols.length];
+        const col = shocking ? '#5ef2ff' : ornCols[(ti + i + 4) % ornCols.length];
+        ctx.fillStyle = col;
+        ctx.strokeStyle = INK;
         ctx.lineWidth = 1.8;
         ctx.beginPath(); ctx.arc(ox, oy, 4.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       }
     });
 
-    // Golden twinkling star on top
+    // Golden twinkling star on top (overcharged electric glow when shocking!)
     const sy = base.sy - 118;
-    const pulse = 1 + Math.sin(time * 4) * 0.08;
+    const pulse = 1 + Math.sin(time * (shocking ? 26 : 4)) * (shocking ? 0.18 : 0.08);
+    ctx.save();
     ctx.translate(base.sx, sy);
     ctx.scale(pulse, pulse);
-    ctx.fillStyle = '#ffe066';
+    ctx.fillStyle = shocking ? '#a8ffff' : '#ffe066';
     ctx.strokeStyle = INK;
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -943,6 +1263,193 @@ export class WorkshopScene {
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
+    ctx.restore();
+
+    // Crackling lightning arcs across the branches!
+    if (shocking) {
+      for (let b = 0; b < 4; b++) {
+        const a1 = Math.random() * Math.PI * 2;
+        const y1 = base.sy - 20 - Math.random() * 90;
+        const y2 = base.sy - 20 - Math.random() * 90;
+        this._drawLightningBolt(
+          ctx,
+          base.sx + Math.cos(a1) * (10 + Math.random() * 24),
+          y1,
+          base.sx - Math.cos(a1) * (10 + Math.random() * 24),
+          y2,
+          5,
+          9,
+          b % 2 === 0 ? '#5ef2ff' : '#ffe866',
+          2.2
+        );
+      }
+    } else if (ambientZap) {
+      this._drawLightningBolt(
+        ctx,
+        base.sx - 18,
+        base.sy - 36,
+        base.sx + 20,
+        base.sy - 68,
+        4,
+        6,
+        '#5ef2ff',
+        1.5
+      );
+    }
+
+    ctx.restore();
+  }
+
+  _drawIsoPressBack(ctx, iso, press, time) {
+    const { x0, x1, y0, y1, bedZ, topZ } = press;
+    ctx.save();
+
+    // Ground drop shadow
+    this._poly(ctx, iso, [
+      [x0 + 5, y0 + 5, 0], [x1 + 5, y0 + 5, 0], [x1 + 5, y1 + 5, 0], [x0 + 5, y1 + 5, 0],
+    ], 'rgba(42, 23, 16, 0.26)', null, 0);
+
+    // Heavy riveted cast-iron anvil bed (z = 0..bedZ)
+    this._isoBox(ctx, iso, x0, y0, 0, x1, y1, bedZ, {
+      top: '#5c6670', left: '#3c434a', right: '#4a525b',
+    }, 2.8);
+
+    // Hazard yellow-and-dark steel impact plate inset on top of anvil bed
+    const pad = 9;
+    this._poly(ctx, iso, [
+      [x0 + pad, y0 + pad, bedZ + 0.5],
+      [x1 - pad, y0 + pad, bedZ + 0.5],
+      [x1 - pad, y1 - pad, bedZ + 0.5],
+      [x0 + pad, y1 - pad, bedZ + 0.5],
+    ], '#f4c542', INK, 2.0);
+    // Dark inner anvil target square
+    const pad2 = 18;
+    this._poly(ctx, iso, [
+      [x0 + pad2, y0 + pad2, bedZ + 1],
+      [x1 - pad2, y0 + pad2, bedZ + 1],
+      [x1 - pad2, y1 - pad2, bedZ + 1],
+      [x0 + pad2, y1 - pad2, bedZ + 1],
+    ], '#3a4047', INK, 1.8);
+
+    // Red festive "CRUSH!" caution badge on front-left anvil face (y = y1)
+    const badge = isoToScreen(iso, (x0 + x1) * 0.5, y1 + 1, bedZ * 0.5);
+    ctx.save();
+    ctx.translate(badge.sx, badge.sy);
+    ctx.rotate(Math.atan2(iso.isoY, iso.isoX));
+    ctx.fillStyle = '#d9382e';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.roundRect(-26, -8, 52, 16, 4); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#fff5e1';
+    ctx.font = '700 9.2px Fredoka, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('CRUSH!', 0, 0.5);
+    ctx.restore();
+
+    // Wide-open 2-pillar H-frame side columns at LEFT (x0, y1) and RIGHT (x1, y0)
+    // so the front & center crushing bay stays 100% unobstructed!
+    const colW = 12;
+    const headerZ0 = topZ - 12;
+    const colCols = { top: '#8d99a6', left: '#5f6973', right: '#74808c' };
+    this._isoBox(ctx, iso, x0 + 3, y1 - 3 - colW, bedZ, x0 + 3 + colW, y1 - 3, headerZ0, colCols, 2.2);
+    this._isoBox(ctx, iso, x1 - 3 - colW, y0 + 3, bedZ, x1 - 3, y0 + 3 + colW, headerZ0, colCols, 2.2);
+
+    ctx.restore();
+  }
+
+  _drawIsoPressFront(ctx, iso, press, time) {
+    const { x0, x1, y0, y1, topZ, ramH } = press;
+    const ramZ = this.pressRamZ;
+    const headerZ0 = topZ - 12;
+    const active = this.pressState === 'arming' || this.pressState === 'slamming';
+
+    ctx.save();
+
+    // Coiled industrial piston shaft & spring connecting top gantry down to the ram block
+    const pTop = isoToScreen(iso, (x0 + x1) * 0.5, (y0 + y1) * 0.5, headerZ0);
+    const pBot = isoToScreen(iso, (x0 + x1) * 0.5, (y0 + y1) * 0.5, ramZ + ramH);
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 10.5;
+    ctx.lineCap = 'butt';
+    ctx.beginPath(); ctx.moveTo(pTop.sx, pTop.sy); ctx.lineTo(pBot.sx, pBot.sy); ctx.stroke();
+    ctx.strokeStyle = '#9aa8b3';
+    ctx.lineWidth = 6;
+    ctx.beginPath(); ctx.moveTo(pTop.sx, pTop.sy); ctx.lineTo(pBot.sx, pBot.sy); ctx.stroke();
+
+    // Zig-zag spring coils wrapping the piston
+    const coils = 5;
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 3.0;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    for (let i = 0; i <= coils; i++) {
+      const f = i / coils;
+      const sy = pTop.sy + (pBot.sy - pTop.sy) * f;
+      const ox = i === 0 || i === coils ? 0 : (i % 2 === 0 ? -8.5 : 8.5);
+      if (i === 0) ctx.moveTo(pTop.sx + ox, sy);
+      else ctx.lineTo(pTop.sx + ox, sy);
+    }
+    ctx.stroke();
+
+    // Heavy cast-iron festive red & gold Stamping Ram Block (slams down on top of elves!)
+    const inset = 11;
+    this._isoBox(ctx, iso, x0 + inset, y0 + inset, ramZ, x1 - inset, y1 - inset, ramZ + ramH, {
+      top: '#e04238', left: '#b82820', right: '#cc3129',
+    }, 2.8);
+
+    // Yellow/black caution trim along the bottom crushing lip of the ram
+    this._poly(ctx, iso, [
+      [x0 + inset, y1 - inset, ramZ],
+      [x1 - inset, y1 - inset, ramZ],
+      [x1 - inset, y1 - inset, ramZ + 6],
+      [x0 + inset, y1 - inset, ramZ + 6],
+    ], '#f4c542', INK, 1.8);
+    this._poly(ctx, iso, [
+      [x1 - inset, y0 + inset, ramZ],
+      [x1 - inset, y1 - inset, ramZ],
+      [x1 - inset, y1 - inset, ramZ + 6],
+      [x1 - inset, y0 + inset, ramZ + 6],
+    ], '#e5b535', INK, 1.8);
+
+    // Cute brass star stamp emblem on front-left face of ram
+    const starC = isoToScreen(iso, (x0 + x1) * 0.5, y1 - inset + 1, ramZ + ramH * 0.62);
+    ctx.fillStyle = '#ffe066';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const a = -Math.PI * 0.5 + (i * Math.PI) / 5;
+      const r = i % 2 === 0 ? 7 : 3.2;
+      if (i === 0) ctx.moveTo(starC.sx + Math.cos(a) * r, starC.sy + Math.sin(a) * r);
+      else ctx.lineTo(starC.sx + Math.cos(a) * r, starC.sy + Math.sin(a) * r);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Sleek steel H-frame top crossbeam connecting left & right columns
+    this._isoBox(ctx, iso, x0 + 2, y0 + 2, headerZ0, x1 - 2, y1 - 2, topZ, {
+      top: '#6d7882', left: '#464f57', right: '#58626b',
+    }, 2.8);
+
+    // Flashing red dome warning beacon on top center!
+    const lamp = isoToScreen(iso, (x0 + x1) * 0.5, (y0 + y1) * 0.5, topZ + 3);
+    const blink = active ? (Math.floor(time * 24) % 2 === 0 ? 1 : 0.45) : (0.35 + 0.25 * Math.sin(time * 3.2));
+    if (active) {
+      const lg = ctx.createRadialGradient(lamp.sx, lamp.sy - 4, 2, lamp.sx, lamp.sy - 4, 24);
+      lg.addColorStop(0, 'rgba(255, 65, 54, 0.72)');
+      lg.addColorStop(1, 'rgba(255, 65, 54, 0)');
+      ctx.fillStyle = lg;
+      ctx.beginPath(); ctx.arc(lamp.sx, lamp.sy - 4, 24, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.fillStyle = '#3a4047';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.ellipse(lamp.sx, lamp.sy + 2, 9.5, 4.8, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = `rgba(255, ${active ? 60 : 82}, 58, ${0.55 + blink * 0.45})`;
+    ctx.beginPath(); ctx.arc(lamp.sx, lamp.sy, 7, Math.PI, 0); ctx.closePath(); ctx.fill(); ctx.stroke();
+
     ctx.restore();
   }
 

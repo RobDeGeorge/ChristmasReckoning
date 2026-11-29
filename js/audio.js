@@ -12,6 +12,8 @@ export class WorkshopAudio {
     this.lastScreamTime = 0;
     this.lastSawTime = 0;
     this.lastSignBonkTime = 0;
+    this.lastZapTime = 0;
+    this.lastVoidFallTime = 0;
   }
 
   unlock() {
@@ -353,6 +355,207 @@ export class WorkshopAudio {
     g.connect(this.ctx.destination);
     src.start(now);
     src.stop(now + 0.25);
+  }
+
+  // High-voltage Christmas tree electric zap & crackle
+  playZap() {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastZapTime < 0.09) return;
+    this.lastZapTime = now;
+
+    // 1. Harsh 60Hz/120Hz electric buzz
+    const osc = this.ctx.createOscillator();
+    const lfo = this.ctx.createOscillator();
+    const lfoGain = this.ctx.createGain();
+    const bp = this.ctx.createBiquadFilter();
+    const g = this.ctx.createGain();
+
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(115 + Math.random() * 25, now);
+    lfo.type = 'square';
+    lfo.frequency.value = 46;
+    lfoGain.gain.value = 55;
+    lfo.connect(lfoGain);
+    lfoGain.connect(osc.frequency);
+
+    bp.type = 'bandpass';
+    bp.frequency.value = 1400;
+    bp.Q.value = 1.4;
+
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.20, now + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+
+    osc.connect(bp);
+    bp.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    lfo.start(now);
+    osc.stop(now + 0.27);
+    lfo.stop(now + 0.27);
+
+    // 2. Sharp electric arc crackle bursts
+    if (this.noiseBuffer) {
+      for (let i = 0; i < 3; i++) {
+        const t = now + i * 0.045;
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        const hp = this.ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.value = 2600 + Math.random() * 1400;
+        const ng = this.ctx.createGain();
+        ng.gain.setValueAtTime(0.16, t);
+        ng.gain.exponentialRampToValueAtTime(0.001, t + 0.038);
+        src.connect(hp);
+        hp.connect(ng);
+        ng.connect(this.ctx.destination);
+        src.start(t);
+        src.stop(t + 0.042);
+      }
+    }
+  }
+
+  // Sparkling cartoon window glass shatter!
+  playGlassShatter() {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+
+    if (this.noiseBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = 'bandpass';
+      hp.frequency.setValueAtTime(3400, now);
+      hp.frequency.exponentialRampToValueAtTime(1400, now + 0.28);
+      hp.Q.value = 1.1;
+
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.28, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.30);
+      src.connect(hp);
+      hp.connect(ng);
+      ng.connect(this.ctx.destination);
+      src.start(now);
+      src.stop(now + 0.32);
+    }
+
+    // Staggered crystalline glass shard tinkles
+    for (let i = 0; i < 7; i++) {
+      const t = now + i * 0.024 + Math.random() * 0.02;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = i % 2 === 0 ? 'sine' : 'triangle';
+      const f = 2200 + Math.random() * 3400;
+      osc.frequency.setValueAtTime(f, t);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.86, t + 0.14);
+      g.gain.setValueAtTime(0.075, t);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + 0.16);
+      osc.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.18);
+    }
+  }
+
+  // Spring latch click as Toy Crusher Press triggers
+  playPressArm() {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(740, now);
+    osc.frequency.exponentialRampToValueAtTime(1180, now + 0.055);
+    g.gain.setValueAtTime(0.09, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.07);
+  }
+
+  // Heavy cast-iron Toy Crusher Press SLAM!
+  playPressSlam() {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+
+    // Sub-bass anvil impact
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(145, now);
+    osc.frequency.exponentialRampToValueAtTime(34, now + 0.24);
+    g.gain.setValueAtTime(0.36, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.30);
+
+    // Metallic clang overtone
+    const ring = this.ctx.createOscillator();
+    const rg = this.ctx.createGain();
+    ring.type = 'square';
+    ring.frequency.setValueAtTime(420, now);
+    ring.frequency.exponentialRampToValueAtTime(290, now + 0.16);
+    rg.gain.setValueAtTime(0.11, now);
+    rg.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    ring.connect(rg);
+    rg.connect(this.ctx.destination);
+    ring.start(now);
+    ring.stop(now + 0.19);
+
+    if (this.noiseBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(1400, now);
+      lp.frequency.exponentialRampToValueAtTime(240, now + 0.22);
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.28, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+      src.connect(lp);
+      lp.connect(ng);
+      ng.connect(this.ctx.destination);
+      src.start(now);
+      src.stop(now + 0.25);
+    }
+  }
+
+  // Descending cartoon Doppler falling whistle/wail into the starry void!
+  playVoidFall() {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastVoidFallTime < 0.25) return;
+    this.lastVoidFallTime = now;
+
+    const dur = 0.85;
+    const osc = this.ctx.createOscillator();
+    const lfo = this.ctx.createOscillator();
+    const lfoGain = this.ctx.createGain();
+    const g = this.ctx.createGain();
+
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(980 + Math.random() * 140, now);
+    osc.frequency.exponentialRampToValueAtTime(185, now + dur);
+
+    lfo.frequency.value = 18;
+    lfoGain.gain.value = 26;
+    lfo.connect(lfoGain);
+    lfoGain.connect(osc.frequency);
+
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.13, now + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    lfo.start(now);
+    osc.stop(now + dur + 0.02);
+    lfo.stop(now + dur + 0.02);
   }
 
   // Cheerful, slightly eerie music-box rendition of "Deck the Halls"
