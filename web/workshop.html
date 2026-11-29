@@ -1,0 +1,983 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Christmas Reckoning</title>
+<meta name="description" content="A countdown to Christmas. Mind the elves.">
+<link rel="icon" href="favicon.svg">
+<style>
+@font-face {
+    font-family: "Gochi Hand";
+    src: url("fonts/GochiHand-Regular.ttf") format("truetype");
+    font-display: swap;
+}
+html, body {
+    margin: 0; height: 100%; overflow: hidden; background: #efdcb4;
+    touch-action: none; user-select: none; -webkit-user-select: none;
+    -webkit-touch-callout: none; overscroll-behavior: none;
+}
+canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; cursor: grab; touch-action: none; }
+canvas.holding { cursor: grabbing; }
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Santa's workshop, with a countdown to Christmas and elves you can pick up and throw"></canvas>
+<script>
+// Christmas Reckoning: the workshop.
+// One canvas, no dependencies. Elves are verlet ragdolls; everything is drawn like a kid's crayon picture.
+(() => {
+'use strict';
+
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+
+const INK = '#3a2622';
+const BLOODS = ['#b0101c', '#a00d18', '#c01522'];
+const BLOOD_DARK = '#7d0a14';
+const FONT = '"Gochi Hand", "Comic Sans MS", "Chalkboard SE", "Marker Felt", cursive';
+const SUB = 1 / 120;              // physics substep, seconds
+const SKINS = ['#f6c9a0', '#f2b98a', '#d99a6c', '#ffd9b8'];
+
+let W = 0, H = 0, DPR = 1, U = 1, HE = 100;
+let floorTop = 0, floorY = 0, portrait = false;
+let bg = null, stains = null, sctx = null;
+let board = null, lights = [];
+let elves = [], drops = [], scares = [];
+let uid = 0, shake = 0, spawnT = 0, fadeT = 0, grabbedOnce = false;
+const grabs = new Map();
+
+let kills = 0;
+try { kills = parseInt(localStorage.getItem('cr-elves') || '0', 10) || 0; } catch (_) {}
+const saveKills = () => { try { localStorage.setItem('cr-elves', String(kills)); } catch (_) {} };
+
+// ?now=2026-12-24T20:00 previews any moment, same as the tracker.
+const nowParam = new URLSearchParams(location.search).get('now');
+const clockOffset = nowParam && !isNaN(Date.parse(nowParam)) ? Date.parse(nowParam) - Date.now() : 0;
+
+const rand = (a = 1, b) => b === undefined ? Math.random() * a : a + Math.random() * (b - a);
+const pick = a => a[(Math.random() * a.length) | 0];
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+
+function rng(seed) {
+    let a = seed >>> 0;
+    return () => {
+        a = (a + 0x6D2B79F5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+}
+
+// ---------------------------------------------------------------- crayon primitives
+
+function wobble(g, pts, r, amp, closed) {
+    g.beginPath();
+    const n = pts.length, m = closed ? n : n - 1;
+    for (let i = 0; i < m; i++) {
+        const a = pts[i], b = pts[(i + 1) % n];
+        const steps = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / 16));
+        for (let s = i === 0 ? 0 : 1; s <= steps; s++) {
+            const t = s / steps;
+            const x = a[0] + (b[0] - a[0]) * t + (r() - .5) * amp;
+            const y = a[1] + (b[1] - a[1]) * t + (r() - .5) * amp;
+            if (i === 0 && s === 0) g.moveTo(x, y); else g.lineTo(x, y);
+        }
+    }
+    if (closed) g.closePath();
+}
+
+function hatch(g, x0, y0, x1, y1, color, gap, lw, r) {
+    const h = y1 - y0;
+    g.strokeStyle = color; g.lineWidth = lw; g.lineCap = 'round';
+    g.beginPath();
+    for (let x = x0 - h; x < x1; x += gap * (.6 + r() * .8)) {
+        g.moveTo(x + (r() - .5) * 5, y1 + (r() - .5) * 5);
+        g.lineTo(x + h + (r() - .5) * 5, y0 + (r() - .5) * 5);
+    }
+    g.stroke();
+}
+
+function shape(g, r, pts, fill, o = {}) {
+    const amp = o.amp ?? 2.2;
+    wobble(g, pts, r, amp, true);
+    g.fillStyle = fill; g.fill();
+    if (o.hatch !== false) {
+        let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+        for (const p of pts) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); }
+        g.save(); g.clip();
+        hatch(g, x0, y0, x1, y1, o.hatch || 'rgba(255,255,255,.2)', o.gap || 7, o.hw || 2.5, r);
+        g.restore();
+    }
+    if (o.line !== false) {
+        g.strokeStyle = o.ink || INK; g.lineWidth = o.lw || 2.4; g.lineJoin = 'round'; g.lineCap = 'round';
+        wobble(g, pts, r, amp, true); g.stroke();
+        g.globalAlpha = .4; wobble(g, pts, r, amp * 1.8, true); g.stroke(); g.globalAlpha = 1;
+    }
+}
+
+function stroke(g, r, pts, color, lw, amp = 2) {
+    g.strokeStyle = color; g.lineWidth = lw; g.lineCap = 'round'; g.lineJoin = 'round';
+    wobble(g, pts, r, amp, false); g.stroke();
+}
+
+// A fat coloured line with an ink edge, like a marker over pencil.
+function bar(g, r, pts, color, w) {
+    stroke(g, r, pts, INK, w + 4, 1.5);
+    stroke(g, r, pts, color, w, 1.5);
+}
+
+const rect = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+const oval = (cx, cy, rx, ry, n = 16) =>
+    Array.from({ length: n }, (_, i) => [cx + Math.cos(i / n * 6.2832) * rx, cy + Math.sin(i / n * 6.2832) * ry]);
+
+// ---------------------------------------------------------------- the room
+
+function gift(g, r, x, base, w, h, col, rib) {
+    shape(g, r, rect(x - w / 2, base - h, w, h), col, { amp: 1.6 });
+    stroke(g, r, [[x, base - h], [x, base]], rib, w * .16, 1);
+    shape(g, r, oval(x - w * .16, base - h - w * .08, w * .16, w * .1, 8), rib, { hatch: false, amp: 1, lw: 1.8 });
+    shape(g, r, oval(x + w * .16, base - h - w * .08, w * .16, w * .1, 8), rib, { hatch: false, amp: 1, lw: 1.8 });
+}
+
+function buildScene() {
+    bg = document.createElement('canvas');
+    bg.width = Math.round(W * DPR); bg.height = Math.round(H * DPR);
+    const g = bg.getContext('2d');
+    g.scale(DPR, DPR);
+    const r = rng(1225);
+    const band = H - floorTop;
+
+    // wall
+    g.fillStyle = '#efdcb4'; g.fillRect(0, 0, W, H);
+    hatch(g, 0, 0, W, floorTop, 'rgba(214,170,104,.3)', 10, 4, r);
+    for (let x = r() * 60 * U; x < W; x += (70 + r() * 40) * U)
+        stroke(g, r, [[x, 0], [x + (r() - .5) * 6, floorTop]], 'rgba(150,100,50,.38)', 2, 3);
+
+    // floor
+    shape(g, r, rect(-10, floorTop, W + 20, band + 10), '#b5814d', { hatch: 'rgba(110,66,28,.22)', gap: 11, hw: 4 });
+    stroke(g, r, [[0, floorTop + band * .36], [W, floorTop + band * .34]], 'rgba(90,50,20,.4)', 2, 3);
+    stroke(g, r, [[0, floorTop + band * .72], [W, floorTop + band * .74]], 'rgba(90,50,20,.4)', 2, 3);
+    shape(g, r, rect(-10, floorTop - 13 * U, W + 20, 13 * U), '#8b5a35', { hatch: 'rgba(0,0,0,.12)' });
+
+    // window
+    {
+        const ws = portrait ? W * .34 : Math.min(W * .16, floorTop * .36);
+        const wx = portrait ? W * .25 : W * .14, wy = portrait ? H * .15 : floorTop * .42;
+        const x0 = wx - ws / 2, y0 = wy - ws / 2;
+        shape(g, r, rect(x0, y0, ws, ws), '#27356b', { hatch: 'rgba(255,255,255,.07)', line: false });
+        shape(g, r, oval(x0 + ws * .72, y0 + ws * .27, ws * .12, ws * .12, 12), '#f7edb0', { line: false, hatch: false, amp: 1.2 });
+        g.fillStyle = '#fff';
+        for (let i = 0; i < 26; i++) { g.beginPath(); g.arc(x0 + r() * ws, y0 + r() * ws, (1 + r() * 2.2) * U, 0, 7); g.fill(); }
+        shape(g, r, oval(wx, y0 + ws * 1.02, ws * .62, ws * .16, 14), '#fff', { line: false, hatch: 'rgba(160,190,230,.35)' });
+        bar(g, r, [[wx, y0], [wx, y0 + ws]], '#9c6a40', 6 * U);
+        bar(g, r, [[x0, wy], [x0 + ws, wy]], '#9c6a40', 6 * U);
+        bar(g, r, [[x0, y0], [x0 + ws, y0], [x0 + ws, y0 + ws], [x0, y0 + ws], [x0, y0]], '#9c6a40', 10 * U);
+        shape(g, r, rect(x0 - ws * .08, y0 + ws + 3 * U, ws * 1.16, 11 * U), '#9c6a40', { hatch: 'rgba(0,0,0,.12)' });
+        shape(g, r, oval(wx - ws * .2, y0 + ws + 2 * U, ws * .3, 6 * U, 12), '#fff', { hatch: false, lw: 1.6, amp: 1.5 });
+        shape(g, r, oval(wx + ws * .3, y0 + ws + 3 * U, ws * .2, 5 * U, 12), '#fff', { hatch: false, lw: 1.6, amp: 1.5 });
+    }
+
+    // shelves of toys
+    {
+        const sw = portrait ? W * .4 : W * .2, sx = portrait ? W * .74 : W * .86;
+        const sy = portrait ? H * .105 : floorTop * .3, k = sw / 230;
+        for (let row = 0; row < 2; row++) {
+            const y = sy + row * 78 * k;
+            if (row === 0) {
+                gift(g, r, sx - sw * .3, y, 44 * k, 38 * k, '#cf2f2f', '#f4d35e');
+                gift(g, r, sx - sw * .04, y, 34 * k, 52 * k, '#3d7fc4', '#fff');
+                shape(g, r, oval(sx + sw * .28, y - 22 * k, 22 * k, 22 * k, 14), '#f4d35e', {});
+                stroke(g, r, [[sx + sw * .28 - 21 * k, y - 24 * k], [sx + sw * .28 + 21 * k, y - 20 * k]], '#cf2f2f', 5 * k, 1);
+            } else {
+                // teddy
+                const tx = sx - sw * .26;
+                shape(g, r, oval(tx - 12 * k, y - 52 * k, 7 * k, 7 * k, 8), '#a8733f', { hatch: false, lw: 2 });
+                shape(g, r, oval(tx + 12 * k, y - 52 * k, 7 * k, 7 * k, 8), '#a8733f', { hatch: false, lw: 2 });
+                shape(g, r, oval(tx, y - 18 * k, 20 * k, 19 * k, 12), '#a8733f', {});
+                shape(g, r, oval(tx, y - 42 * k, 15 * k, 14 * k, 12), '#a8733f', {});
+                g.fillStyle = INK;
+                for (const sx2 of [-5, 5]) { g.beginPath(); g.arc(tx + sx2 * k, y - 44 * k, 2 * k, 0, 7); g.fill(); }
+                gift(g, r, sx + sw * .04, y, 40 * k, 30 * k, '#3c9f4b', '#cf2f2f');
+                gift(g, r, sx + sw * .3, y, 36 * k, 46 * k, '#8e5bb5', '#f4d35e');
+            }
+            shape(g, r, rect(sx - sw / 2, y, sw, 9 * k), '#9c6a40', { hatch: 'rgba(0,0,0,.12)' });
+        }
+    }
+
+    // christmas tree
+    {
+        const th = 2.4 * HE, tx = portrait ? W * .15 : W * .1, base = floorTop + band * .2;
+        shape(g, r, rect(tx - th * .05, base - th * .14, th * .1, th * .14), '#7a4a26', {});
+        const orn = ['#cf2f2f', '#f4d35e', '#3d7fc4', '#fff'];
+        for (let k = 2; k >= 0; k--) {
+            const by = base - th * [.62, .38, .13][k], hw = th * [.2, .28, .36][k];
+            shape(g, r, [[tx, by - th * .36], [tx + hw, by], [tx - hw, by]], '#2f8f4e', { hatch: 'rgba(255,255,255,.14)' });
+            for (let i = 0; i < 3; i++) {
+                const ox = tx + (i - 1) * hw * .5 + (r() - .5) * hw * .2, oy = by - th * (.05 + r() * .08);
+                shape(g, r, oval(ox, oy, 5.5 * U, 5.5 * U, 8), orn[(i + k) % 4], { hatch: false, lw: 1.6, amp: 1 });
+            }
+        }
+        const sy = base - th * .98, star = [];
+        for (let i = 0; i < 10; i++) {
+            const a = -Math.PI / 2 + i * Math.PI / 5, rr = (i % 2 ? .035 : .08) * th;
+            star.push([tx + Math.cos(a) * rr, sy + Math.sin(a) * rr]);
+        }
+        shape(g, r, star, '#f4d35e', { hatch: false, amp: 1 });
+    }
+
+    // workbench
+    {
+        const bw = Math.min(W * .36, 250 * U), bx = portrait ? W * .76 : W * .84;
+        const base = floorTop + band * .22, top = base - 64 * U;
+        shape(g, r, rect(bx - bw * .42, top, 12 * U, base - top), '#8b5a35', { hatch: 'rgba(0,0,0,.12)' });
+        shape(g, r, rect(bx + bw * .42 - 12 * U, top, 12 * U, base - top), '#8b5a35', { hatch: 'rgba(0,0,0,.12)' });
+        gift(g, r, bx - bw * .22, top, 40 * U, 30 * U, '#cf2f2f', '#fff');
+        // toy train
+        const tx = bx + bw * .16, ty = top - 6 * U;
+        shape(g, r, rect(tx - 26 * U, ty - 20 * U, 40 * U, 20 * U), '#3d7fc4', { amp: 1.4 });
+        shape(g, r, rect(tx + 4 * U, ty - 36 * U, 20 * U, 36 * U), '#cf2f2f', { amp: 1.4 });
+        shape(g, r, rect(tx - 20 * U, ty - 32 * U, 9 * U, 12 * U), '#f4d35e', { amp: 1, hatch: false });
+        for (const wx of [-16, 14]) shape(g, r, oval(tx + wx * U, ty, 7 * U, 7 * U, 10), '#3a2622', { hatch: false, amp: 1, ink: '#f4d35e', lw: 2 });
+        shape(g, r, rect(bx - bw / 2, top, bw, 11 * U), '#a8733f', { hatch: 'rgba(0,0,0,.12)' });
+    }
+
+    // chalkboard for the countdown
+    {
+        const fs = Math.min(W * .15, H * .13, 110);
+        const w = fs * 5.9, h = fs * 2.5, cx = W / 2, cy = portrait ? H * .37 : floorTop * .44;
+        board = { cx, cy, w, h, fs, tilt: [0, 0, 0, 0].map(() => (r() - .5) * .07) };
+        const x0 = cx - w / 2, y0 = cy - h / 2;
+        stroke(g, r, [[x0 + w * .12, y0], [cx, y0 - h * .2], [x0 + w * .88, y0]], INK, 2.2, 2);
+        g.fillStyle = INK; g.beginPath(); g.arc(cx, y0 - h * .2, 4 * U, 0, 7); g.fill();
+        shape(g, r, rect(x0, y0, w, h), '#2c4a3b', { hatch: 'rgba(255,255,255,.05)', gap: 9, hw: 5, line: false });
+        bar(g, r, [[x0, y0], [x0 + w, y0], [x0 + w, y0 + h], [x0, y0 + h], [x0, y0]], '#9c6a40', 9 * U);
+        // holly
+        const hx = x0 + 4 * U, hy = y0 + 4 * U, hs = fs * .2;
+        shape(g, r, oval(hx + hs, hy - hs * .2, hs, hs * .45, 10), '#2f8f4e', { hatch: false, lw: 1.8, amp: 1 });
+        shape(g, r, oval(hx - hs * .2, hy + hs, hs * .45, hs, 10), '#2f8f4e', { hatch: false, lw: 1.8, amp: 1 });
+        for (const [ax, ay] of [[0, 0], [.5, .35], [.1, .55]])
+            shape(g, r, oval(hx + ax * hs, hy + ay * hs, hs * .28, hs * .28, 8), '#cf2f2f', { hatch: false, lw: 1.6, amp: .8 });
+    }
+
+    // fairy lights
+    {
+        lights = [];
+        const swags = Math.max(2, Math.round(W / (260 * U)));
+        const wire = [], cols = ['#cf2f2f', '#f4d35e', '#3c9f4b', '#3d7fc4'];
+        for (let i = 0; i <= swags * 8; i++) {
+            const f = i / 8, x = f / swags * W, y = 10 * U + Math.sin((f % 1) * Math.PI) * 22 * U;
+            wire.push([x, y]);
+            if (i % 2 === 1) lights.push({ x, y: y + 7 * U, c: cols[lights.length % 4] });
+        }
+        stroke(g, r, wire, INK, 2, 1.5);
+    }
+
+    // paper grain
+    for (let i = 0; i < W * H / 500; i++) {
+        g.fillStyle = r() < .5 ? 'rgba(255,255,255,.05)' : 'rgba(60,30,10,.04)';
+        g.fillRect(r() * W, r() * H, 1 + r() * 2, 1 + r() * 2);
+    }
+}
+
+// ---------------------------------------------------------------- blood
+
+function spray(x, y, n, dx, dy, speed, spread) {
+    const base = Math.atan2(dy, dx);
+    for (let i = 0; i < n && drops.length < 700; i++) {
+        const a = base + (Math.random() - .5) * spread, v = speed * rand(.2, 1.1);
+        drops.push({
+            x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, r: rand(1.4, 4.2) * U,
+            wall: Math.random() < .35 ? rand(.04, .34) : -1,   // some land on the back wall mid-flight
+            fz: rand(-12, 18) * U,
+        });
+    }
+}
+
+function floorStain(x, y, r) {
+    sctx.fillStyle = pick(BLOODS); sctx.globalAlpha = .9;
+    sctx.beginPath(); sctx.ellipse(x, y, r * rand(1.6, 3), r * rand(.4, .65), 0, 0, 7); sctx.fill();
+    if (Math.random() < .5) {
+        sctx.beginPath(); sctx.ellipse(x + rand(-4, 4) * r, y + rand(-1, 1) * r, r * .6, r * .25, 0, 0, 7); sctx.fill();
+    }
+}
+
+function wallStain(x, y, r) {
+    sctx.fillStyle = sctx.strokeStyle = pick(BLOODS); sctx.globalAlpha = .9;
+    sctx.beginPath(); sctx.arc(x, y, r * rand(1, 1.6), 0, 7); sctx.fill();
+    for (let i = 0; i < 3; i++) {
+        sctx.beginPath(); sctx.arc(x + rand(-2.4, 2.4) * r, y + rand(-2.4, 2.4) * r, r * rand(.25, .6), 0, 7); sctx.fill();
+    }
+    if (Math.random() < .6) {
+        sctx.lineWidth = r * rand(.45, .8); sctx.lineCap = 'round';
+        sctx.beginPath(); sctx.moveTo(x, y);
+        sctx.lineTo(x + rand(-1, 1), Math.min(Math.max(y, floorTop - 14 * U), y + r * rand(3, 11)));
+        sctx.stroke();
+    }
+}
+
+function stepDrops(dt) {
+    for (let i = drops.length - 1; i >= 0; i--) {
+        const d = drops[i];
+        d.vy += 2200 * U * dt; d.x += d.vx * dt; d.y += d.vy * dt;
+        let done = false;
+        if (d.wall > 0 && (d.wall -= dt) <= 0 && d.y < floorTop - 14 * U) { wallStain(d.x, d.y, d.r); done = true; }
+        else if (d.y > floorY + d.fz) { floorStain(d.x, floorY + d.fz, d.r); done = true; }
+        else if (d.x < 0 || d.x > W) { wallStain(clamp(d.x, 2, W - 2), d.y, d.r); done = true; }
+        if (done) { drops[i] = drops[drops.length - 1]; drops.pop(); }
+    }
+}
+
+// ---------------------------------------------------------------- elves
+
+// Points: 0 head, 1 neck, 2 hip, 3/4 left elbow+hand, 5/6 right elbow+hand, 7/8 left knee+foot, 9/10 right knee+foot.
+// Sticks run parent -> child, so cutting one frees everything on the child side.
+const BONES = [[1, 0, .2, 'neck'], [2, 1, .26, 'torso'], [1, 3, .12], [3, 4, .12], [1, 5, .12], [5, 6, .12],
+               [2, 7, .13], [7, 8, .13], [2, 9, .13], [9, 10, .13]];
+const RADII = [.17, .08, .09, .04, .045, .04, .045, .04, .05, .04, .05];
+
+function makeElf(x, dir, entering) {
+    const L = HE * rand(.88, 1.12), red = Math.random() < .5;
+    const e = {
+        id: ++uid, L, x, dir, z: rand(-8, 12) * U, phase: rand(6), speed: rand(26, 50) * U,
+        pause: 0, fear: 0, moving: true, entering, state: 'walk', hp: 100, dead: false, deadT: 0, poolT: 0,
+        held: 0, settle: 0, upT: 0, bleed: 0, alpha: 1, from: null,
+        suit: red ? '#cf2f2f' : '#3c9f4b', hat: red ? '#3c9f4b' : '#cf2f2f', skin: pick(SKINS),
+        p: [], s: [], tp: [], stumps: [], gore: [],
+    };
+    for (let i = 0; i < 11; i++) {
+        e.p.push({ x: 0, y: 0, px: 0, py: 0, r: RADII[i] * L, hit: 0, pin: false });
+        e.tp.push([0, 0]);
+    }
+    for (const [a, b, len, kind] of BONES) e.s.push({ a, b, len: len * L, stiff: 1, kind, cut: false, soft: false, strain: 0, spurt: 0 });
+    e.soft = { a: 0, b: 2, len: .46 * L, stiff: .12, soft: true, cut: false, strain: 0 };  // keeps the head up, loosely
+    e.s.push(e.soft);
+    pose(e, 0);
+    for (let i = 0; i < 11; i++) { const p = e.p[i]; p.x = p.px = e.tp[i][0]; p.y = p.py = e.tp[i][1]; }
+    return e;
+}
+
+function ik(ax, ay, cx, cy, l1, l2, bend) {
+    const dx = cx - ax, dy = cy - ay, d = Math.hypot(dx, dy) || 1e-6;
+    const m = Math.min(d, l1 + l2 - 1e-3);
+    const a = (l1 * l1 - l2 * l2 + m * m) / (2 * m), h = Math.sqrt(Math.max(0, l1 * l1 - a * a));
+    const ux = dx / d, uy = dy / d;
+    return [ax + ux * a - uy * h * bend, ay + uy * a + ux * h * bend];
+}
+
+// Standing / walking pose, written into e.tp.
+function pose(e, t) {
+    const L = e.L, d = e.dir, ph = e.phase, T = e.tp, fy = floorY + e.z, fr = .05 * L;
+    const scared = e.fear > 0;
+    const stride = e.moving ? (scared ? .13 : .095) * L : .03 * L;
+    const lift = e.moving ? .06 * L : 0;
+    const sn = e.moving ? Math.sin(ph) : 1, cs = e.moving ? Math.cos(ph) : 0;
+    const bob = e.moving ? Math.abs(sn) * .014 * L : Math.sin(t * 2.2 + e.id) * .005 * L;
+    const shiver = scared && !e.moving ? Math.sin(t * 55 + e.id) * .008 * L : 0;
+    const hx = e.x + shiver, hy = fy - fr - .25 * L - bob;
+    T[2][0] = hx; T[2][1] = hy;
+    T[1][0] = hx + d * (scared && e.moving ? .05 : .012) * L; T[1][1] = hy - .26 * L;
+    T[0][0] = T[1][0] + d * .012 * L; T[0][1] = T[1][1] - .2 * L;
+    T[8][0] = e.x + sn * stride * d; T[8][1] = fy - fr - Math.max(0, cs) * lift;
+    T[10][0] = e.x - sn * stride * d; T[10][1] = fy - fr - Math.max(0, -cs) * lift;
+    let k = ik(hx, hy, T[8][0], T[8][1], .13 * L, .13 * L, -d); T[7][0] = k[0]; T[7][1] = k[1];
+    k = ik(hx, hy, T[10][0], T[10][1], .13 * L, .13 * L, -d); T[9][0] = k[0]; T[9][1] = k[1];
+    const nx = T[1][0], ny = T[1][1];
+    if (scared) {
+        T[4][0] = nx - .13 * L + Math.sin(t * 19 + e.id) * .035 * L; T[4][1] = ny - .19 * L + Math.cos(t * 23) * .02 * L;
+        T[6][0] = nx + .13 * L + Math.sin(t * 21 + e.id) * .035 * L; T[6][1] = ny - .19 * L + Math.cos(t * 17) * .02 * L;
+        k = ik(nx, ny, T[4][0], T[4][1], .12 * L, .12 * L, -1); T[3][0] = k[0]; T[3][1] = k[1];
+        k = ik(nx, ny, T[6][0], T[6][1], .12 * L, .12 * L, 1); T[5][0] = k[0]; T[5][1] = k[1];
+    } else {
+        const sw = e.moving ? sn * .1 * L : 0;
+        T[4][0] = nx - sw * d - d * .01 * L; T[4][1] = ny + .22 * L;
+        T[6][0] = nx + sw * d + d * .01 * L; T[6][1] = ny + .22 * L;
+        k = ik(nx, ny, T[4][0], T[4][1], .12 * L, .12 * L, d); T[3][0] = k[0]; T[3][1] = k[1];
+        k = ik(nx, ny, T[6][0], T[6][1], .12 * L, .12 * L, d); T[5][0] = k[0]; T[5][1] = k[1];
+    }
+}
+
+function toRag(e, vx, vy) {
+    e.state = 'rag'; e.settle = 0; e.fear = 0;
+    for (const p of e.p) {
+        p.px = p.x - (vx + rand(-40, 40) * U) * SUB;
+        p.py = p.y - (vy + rand(-40, 40) * U) * SUB;
+    }
+}
+
+function hurt(e, dmg, part) {
+    if (dmg <= 0) return;
+    if (dmg > 4 && e.gore.length < 12) e.gore.push({ part, u: rand(-1, 1), v: rand(-1, 1), r: rand(.4, 1) * Math.min(1, .4 + dmg / 40) });
+    if (e.dead) return;
+    e.hp -= dmg;
+    if (e.hp <= 0) die(e);
+}
+
+function die(e) {
+    if (e.dead) return;
+    e.dead = true; e.deadT = 0; e.hp = 0;
+    kills++; saveKills();
+    scares.push({ x: e.p[2].x, t: 2.5 });
+    if (e.state !== 'rag') toRag(e, 0, 0);
+}
+
+function sever(e, s) {
+    if (s.cut || s.soft) return;
+    const a = e.p[s.a], b = e.p[s.b];
+    e.p.push({ x: a.x, y: a.y, px: a.px, py: a.py, r: a.r * .6, hit: 0, pin: false });
+    e.stumps.push({ pi: s.a, t: 3.5 });
+    s.a = e.p.length - 1; s.cut = true; s.spurt = 3.5; s.strain = 0;
+    e.bleed++;
+    if (s.kind) e.soft.cut = true;
+    spray(a.x, a.y, 26, a.x - b.x, a.y - b.y - 30, 520 * U, 3.2);
+    shake = Math.min(16, shake + 5);
+    if (e.gore.length < 12) e.gore.push({ part: 'torso', u: rand(-1, 1), v: rand(-1, 1), r: 1 });
+    if (s.kind) die(e);
+}
+
+function impact(e, i, speed, x, y, nx, ny) {
+    const p = e.p[i], s = speed / U;
+    if (s < 560 || p.hit > 0) return;
+    p.hit = .14;
+    const head = i === 0, limb = i >= 3;
+    const dmg = (s - 560) * .024 * (head ? 1.7 : limb ? .55 : 1);
+    hurt(e, dmg, head ? 'head' : 'torso');
+    spray(x + nx * 3, y + ny * 3, Math.min(34, 3 + dmg * .9) | 0, nx, ny, speed * .42, 2.5);
+    const sr = (3 + Math.min(dmg, 60) * .22) * U;
+    if (ny < 0) floorStain(x, y + rand(-3, 6) * U, sr);
+    else if (ny > 0) wallStain(x, 3, sr);
+    else wallStain(x < W / 2 ? 3 : W - 3, Math.min(y, floorTop - 16 * U), sr);
+    shake = Math.min(16, shake + dmg * .13);
+    if (i < 11 && s > (i === 1 ? 2700 : 1900) && Math.random() < .4) {
+        const st = e.s.find(q => !q.cut && !q.soft && q.b === i);
+        if (st) sever(e, st);
+    }
+}
+
+function stepRag(e, dt) {
+    const g = 2600 * U * dt * dt, fy = floorY + e.z, P = e.p;
+    for (const p of P) {
+        if (p.pin) continue;
+        const vx = (p.x - p.px) * .9985, vy = (p.y - p.py) * .9985;
+        p.px = p.x; p.py = p.y; p.x += vx; p.y += vy + g;
+    }
+    for (let it = 0; it < 8; it++) {
+        for (const s of e.s) {
+            if (s.soft && s.cut) continue;
+            const a = P[s.a], b = P[s.b], wa = a.pin ? 0 : 1, wb = b.pin ? 0 : 1;
+            if (wa + wb === 0) continue;
+            const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1e-6;
+            const k = (d - s.len) / d * s.stiff / (wa + wb);
+            a.x += dx * k * wa; a.y += dy * k * wa; b.x -= dx * k * wb; b.y -= dy * k * wb;
+        }
+    }
+    // pulled past breaking: something comes off
+    if (e.held > 0) {
+        for (const s of e.s) {
+            if (s.soft || s.cut) continue;
+            const a = P[s.a], b = P[s.b];
+            if (Math.hypot(b.x - a.x, b.y - a.y) > s.len * 1.6) { if (++s.strain >= 4) sever(e, s); }
+            else s.strain = 0;
+        }
+    }
+    for (let i = 0; i < P.length; i++) {
+        const p = P[i];
+        if (p.pin) continue;
+        if (p.y > fy - p.r) {
+            const vn = p.y - p.py; p.y = fy - p.r;
+            if (vn > 0) { p.py = p.y + vn * .3; impact(e, i, vn / dt, p.x, fy, 0, -1); }
+            p.px = p.x - (p.x - p.px) * .86;
+        } else if (p.y < p.r) {
+            const vn = p.py - p.y; p.y = p.r;
+            if (vn > 0) { p.py = p.y - vn * .3; impact(e, i, vn / dt, p.x, 0, 0, 1); }
+        }
+        if (p.x < p.r) {
+            const vn = p.px - p.x; p.x = p.r;
+            if (vn > 0) { p.px = p.x - vn * .35; impact(e, i, vn / dt, 0, p.y, 1, 0); }
+            p.py = p.y - (p.y - p.py) * .9;
+        } else if (p.x > W - p.r) {
+            const vn = p.x - p.px; p.x = W - p.r;
+            if (vn > 0) { p.px = p.x + vn * .35; impact(e, i, vn / dt, W, p.y, -1, 0); }
+            p.py = p.y - (p.y - p.py) * .9;
+        }
+    }
+}
+
+function updateWalk(e, dt, t) {
+    const m = 40 * U;
+    let sp = e.speed * (e.hp < 40 ? .55 : 1);
+    if (e.entering) { if (e.x > m && e.x < W - m) e.entering = false; }
+    else {
+        for (const s of scares) if (Math.abs(e.x - s.x) < 300 * U) { e.fear = Math.max(e.fear, .9); e.dir = e.x >= s.x ? 1 : -1; }
+        for (const g of grabs.values()) if (Math.abs(e.x - g.x) < 300 * U) { e.fear = Math.max(e.fear, .9); e.dir = e.x >= g.x ? 1 : -1; }
+    }
+    if (e.fear > 0) { e.fear -= dt; sp = e.speed * 3.2; e.pause = 0; }
+    else if (!e.entering) {
+        if (e.pause > 0) { e.pause -= dt; if (e.pause <= 0 && Math.random() < .45) e.dir *= -1; }
+        else if (Math.random() < dt * .18) e.pause = rand(.6, 2.8);
+    }
+    e.moving = e.pause <= 0;
+    if (e.moving) {
+        const nx = e.x + e.dir * sp * dt;
+        if (!e.entering && (nx < m || nx > W - m)) { if (e.fear > 0) e.moving = false; else e.dir *= -1; }
+        else { e.x = nx; e.phase += sp * dt / (.075 * e.L); }
+    }
+    pose(e, t);
+    for (let i = 0; i < 11; i++) { const p = e.p[i]; p.px = p.x; p.py = p.y; p.x = e.tp[i][0]; p.y = e.tp[i][1]; }
+    if (e.hp < 40 && Math.random() < dt * 2.5) spray(e.p[0].x, e.p[0].y, 1, 0, 1, 60 * U, 1);
+}
+
+function updateElf(e, dt, t) {
+    for (const p of e.p) if (p.hit > 0) p.hit -= dt;
+
+    if (e.state === 'walk') updateWalk(e, dt, t);
+    else if (e.state === 'up') {
+        e.upT += dt;
+        const f = Math.min(1, e.upT / .7), k = f * f * (3 - 2 * f);
+        pose(e, t);
+        for (let i = 0; i < 11; i++) {
+            const p = e.p[i];
+            p.x = p.px = e.from[i][0] + (e.tp[i][0] - e.from[i][0]) * k;
+            p.y = p.py = e.from[i][1] + (e.tp[i][1] - e.from[i][1]) * k - Math.sin(f * Math.PI) * .06 * e.L;
+        }
+        if (f >= 1) e.state = 'walk';
+    } else {
+        // lying there: either get back up, or bleed
+        const hip = e.p[2], sp = Math.hypot(hip.x - hip.px, hip.y - hip.py) / SUB;
+        if (!e.dead && e.bleed === 0 && e.held === 0) {
+            if (sp < 70 * U && hip.y > floorY + e.z - .25 * e.L) e.settle += dt; else e.settle = 0;
+            if (e.settle > 1.1) {
+                e.state = 'up'; e.upT = 0; e.from = e.p.slice(0, 11).map(p => [p.x, p.y]);
+                e.x = clamp(hip.x, 40 * U, W - 40 * U); e.dir = Math.random() < .5 ? 1 : -1;
+                e.pause = rand(.7, 1.4); e.moving = false;
+            }
+        }
+        if (e.bleed > 0 && !e.dead) { e.hp -= 16 * e.bleed * dt; if (e.hp <= 0) die(e); }
+        for (const s of e.s) {
+            if (!s.cut || s.soft || s.spurt <= 0) continue;
+            s.spurt -= dt;
+            if (Math.random() < dt * 14 * s.spurt) {
+                const a = e.p[s.a], b = e.p[s.b];
+                spray(a.x, a.y, 1, a.x - b.x, a.y - b.y, 260 * U, 1.2);
+            }
+        }
+        for (const st of e.stumps) {
+            if (st.t <= 0) continue;
+            st.t -= dt;
+            if (Math.random() < dt * 16 * st.t) spray(e.p[st.pi].x, e.p[st.pi].y, 1, rand(-1, 1), -1.2, 300 * U, 1.6);
+        }
+        if (e.dead) {
+            if (e.held === 0) e.deadT += dt;
+            const onFloor = hip.y > floorY + e.z - .2 * e.L;
+            if (onFloor && e.deadT < 5 && (e.poolT -= dt) <= 0) {
+                e.poolT = .16;
+                floorStain(hip.x + rand(-.25, .25) * e.L, floorY + e.z + rand(-2, 5) * U, (2 + e.deadT * 1.6) * U);
+            }
+            if (e.deadT > 12) e.alpha -= dt / 1.5;
+        }
+    }
+}
+
+// Thrown elves bowl over the ones still on their feet, and bodies don't pass through each other.
+function collideElves() {
+    for (const A of elves) {
+        if (A.state !== 'rag') continue;
+        const h = A.p[2], vx = (h.x - h.px) / SUB, vy = (h.y - h.py) / SUB, sp = Math.hypot(vx, vy);
+        if (sp > 520 * U) {
+            for (const B of elves) {
+                if (B === A || B.state === 'rag') continue;
+                const mx = (B.p[1].x + B.p[2].x) / 2, my = (B.p[1].y + B.p[2].y) / 2, reach = .32 * B.L;
+                if (Math.hypot(h.x - mx, h.y - my) > reach && Math.hypot(A.p[0].x - mx, A.p[0].y - my) > reach) continue;
+                toRag(B, vx * .8, vy * .5 - 260 * U);
+                const dmg = (sp / U - 350) * .024;
+                hurt(B, dmg, 'head'); hurt(A, dmg * .5, 'torso');
+                spray(mx, my, Math.min(24, 4 + dmg) | 0, vx, vy - 200, sp * .4, 2.2);
+                for (const p of A.p) { p.px = p.x - (p.x - p.px) * .65; p.py = p.y - (p.y - p.py) * .65; }
+                shake = Math.min(16, shake + 3);
+            }
+        }
+        for (const B of elves) {
+            if (B.id <= A.id || B.state !== 'rag') continue;
+            for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+                const a = A.p[i], b = B.p[j], dx = b.x - a.x, dy = b.y - a.y, min = a.r + b.r;
+                const d2 = dx * dx + dy * dy;
+                if (d2 >= min * min || d2 < 1e-6) continue;
+                const d = Math.sqrt(d2), wa = a.pin ? 0 : 1, wb = b.pin ? 0 : 1;
+                if (wa + wb === 0) continue;
+                const k = (min - d) / d / (wa + wb);
+                const rel = Math.hypot((a.x - a.px) - (b.x - b.px), (a.y - a.py) - (b.y - b.py)) / SUB / U;
+                a.x -= dx * k * wa; a.y -= dy * k * wa; b.x += dx * k * wb; b.y += dy * k * wb;
+                if (rel > 900 && a.hit <= 0 && b.hit <= 0) {
+                    a.hit = b.hit = .2;
+                    const dmg = (rel - 900) * .02;
+                    hurt(A, dmg, 'head'); hurt(B, dmg, 'head');
+                    spray((a.x + b.x) / 2, (a.y + b.y) / 2, Math.min(18, 3 + dmg) | 0, 0, -1, rel * U * .3, 6);
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- drawing
+
+function drawElf(e, t) {
+    const g = ctx, L = e.L, S = e.s;
+    const r = rng(e.id * 7919 + ((t * 9) | 0)), jit = 1.4 * U;     // line boil
+    const J = e.p.map(p => [p.x + (r() - .5) * jit, p.y + (r() - .5) * jit]);
+    g.globalAlpha = Math.max(0, e.alpha);
+    g.lineJoin = 'round';
+
+    // shadow
+    const hip = e.p[2], fy = floorY + e.z, hgt = clamp(1 - (fy - hip.y) / (5 * HE), .15, 1);
+    g.fillStyle = 'rgba(50,25,8,.16)';
+    g.beginPath(); g.ellipse(hip.x, fy + 2 * U, .26 * L * hgt, .05 * L * hgt, 0, 0, 7); g.fill();
+
+    const segs = (list, w, col, stripe) => {
+        g.lineCap = 'round'; g.setLineDash([]);
+        g.strokeStyle = INK; g.lineWidth = w + 3.4 * U;
+        g.beginPath(); for (const s of list) { g.moveTo(J[s.a][0], J[s.a][1]); g.lineTo(J[s.b][0], J[s.b][1]); } g.stroke();
+        g.strokeStyle = col; g.lineWidth = w;
+        g.beginPath(); for (const s of list) { g.moveTo(J[s.a][0], J[s.a][1]); g.lineTo(J[s.b][0], J[s.b][1]); } g.stroke();
+        if (stripe) {
+            g.strokeStyle = stripe; g.lineCap = 'butt'; g.setLineDash([w * .5, w * .8]);
+            g.beginPath(); for (const s of list) { g.moveTo(J[s.a][0], J[s.a][1]); g.lineTo(J[s.b][0], J[s.b][1]); } g.stroke();
+            g.setLineDash([]); g.lineCap = 'round';
+        }
+        for (const s of list) if (s.cut) meat(J[s.a], w * .5);
+    };
+    const meat = (p, rr) => {
+        g.fillStyle = BLOOD_DARK; g.beginPath(); g.arc(p[0], p[1], rr, 0, 7); g.fill();
+        g.fillStyle = '#f3e9d8'; g.beginPath(); g.arc(p[0], p[1], rr * .4, 0, 7); g.fill();
+    };
+    const blob = (p, rr, col) => {
+        g.fillStyle = col; g.strokeStyle = INK; g.lineWidth = 2 * U;
+        g.beginPath(); g.arc(p[0], p[1], rr, 0, 7); g.fill(); g.stroke();
+    };
+    const boot = shin => {
+        const a = J[shin.a], b = J[shin.b], d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+        const tx = -(b[1] - a[1]) / d * -e.dir, ty = (b[0] - a[0]) / d * -e.dir;
+        g.strokeStyle = INK; g.lineWidth = .13 * L; g.lineCap = 'round';
+        g.beginPath(); g.moveTo(b[0], b[1]); g.lineTo(b[0] + tx * .07 * L, b[1] + ty * .07 * L); g.stroke();
+        g.strokeStyle = '#6a4326'; g.lineWidth = .13 * L - 3.4 * U; g.stroke();
+    };
+    const arm = (u, l) => { segs([u, l], .075 * L, e.suit); blob(J[l.b], .05 * L, '#fff'); };
+    const leg = (th, sh) => { segs([th, sh], .08 * L, '#fff', '#cf2f2f'); boot(sh); };
+
+    arm(S[4], S[5]);
+    leg(S[8], S[9]);
+    leg(S[6], S[7]);
+
+    // torso + belt
+    const ta = J[S[1].a], tb = J[S[1].b];
+    segs([S[1]], .21 * L, e.suit);
+    {
+        const dx = tb[0] - ta[0], dy = tb[1] - ta[1], d = Math.hypot(dx, dy) || 1, nx = -dy / d, ny = dx / d;
+        const bx = ta[0] + dx * .2, by = ta[1] + dy * .2, hw = .105 * L;
+        g.strokeStyle = INK; g.lineWidth = .045 * L; g.lineCap = 'butt';
+        g.beginPath(); g.moveTo(bx - nx * hw, by - ny * hw); g.lineTo(bx + nx * hw, by + ny * hw); g.stroke();
+        g.fillStyle = '#f4d35e'; g.beginPath(); g.arc(bx, by, .028 * L, 0, 7); g.fill();
+        g.fillStyle = BLOODS[0];
+        for (const s of e.gore) {
+            if (s.part !== 'torso') continue;
+            const f = .5 + s.u * .35;
+            g.beginPath(); g.arc(ta[0] + dx * f + nx * s.v * .07 * L, ta[1] + dy * f + ny * s.v * .07 * L, s.r * .045 * L, 0, 7); g.fill();
+        }
+    }
+    for (const st of e.stumps) meat(J[st.pi], .04 * L);
+
+    arm(S[2], S[3]);
+
+    // head
+    const hp = J[0], nk = J[S[0].a], hv = e.p[0];
+    const ang = Math.atan2(hp[1] - nk[1], hp[0] - nk[0]) + Math.PI / 2;
+    const R = .17 * L, ca = Math.cos(-ang), sa = Math.sin(-ang);
+    const vx = (hv.x - hv.px) * (e.state === 'rag' ? 1 / SUB : 30), vy = (hv.y - hv.py) * (e.state === 'rag' ? 1 / SUB : 30);
+    const lvx = vx * ca - vy * sa;
+    const mood = e.dead ? 'dead' : e.held > 0 || e.fear > 0 ? 'scared' : e.state !== 'walk' ? 'pain' : e.hp < 40 ? 'sad' : 'happy';
+    const fx = e.state === 'walk' ? e.dir * R * .2 : 0;
+
+    g.save();
+    g.translate(hp[0], hp[1]); g.rotate(ang);
+    g.lineCap = 'round'; g.strokeStyle = INK; g.lineWidth = 2.3 * U;
+    for (const sd of [-1, 1]) {
+        g.fillStyle = e.skin;
+        g.beginPath(); g.moveTo(sd * R * .85, -R * .2); g.lineTo(sd * R * 1.5, -R * .45); g.lineTo(sd * R * .88, R * .3); g.closePath();
+        g.fill(); g.stroke();
+    }
+    g.fillStyle = e.skin; g.beginPath(); g.arc(0, 0, R, 0, 7); g.fill(); g.stroke();
+
+    g.fillStyle = 'rgba(235,100,100,.45)';
+    for (const sd of [-1, 1]) { g.beginPath(); g.arc(sd * R * .56 + fx, R * .32, R * .2, 0, 7); g.fill(); }
+    g.fillStyle = BLOODS[1];
+    for (const s of e.gore) {
+        if (s.part !== 'head') continue;
+        g.beginPath(); g.arc(s.u * R * .6, s.v * R * .55 + R * .15, s.r * R * .26, 0, 7); g.fill();
+    }
+
+    const ex = R * .38, ey = -R * .02;
+    g.strokeStyle = INK; g.fillStyle = INK; g.lineWidth = 2.2 * U;
+    if (mood === 'happy' || mood === 'sad') {
+        for (const sd of [-1, 1]) { g.beginPath(); g.arc(sd * ex + fx, ey, R * .1, 0, 7); g.fill(); }
+        g.beginPath();
+        if (mood === 'happy') g.arc(fx, R * .3, R * .3, .18 * Math.PI, .82 * Math.PI);
+        else g.arc(fx, R * .78, R * .26, 1.2 * Math.PI, 1.8 * Math.PI);
+        g.stroke();
+    } else if (mood === 'scared') {
+        for (const sd of [-1, 1]) {
+            g.fillStyle = '#fff'; g.beginPath(); g.arc(sd * ex + fx, ey, R * .25, 0, 7); g.fill(); g.stroke();
+            g.fillStyle = INK; g.beginPath(); g.arc(sd * ex + fx + (r() - .5) * R * .14, ey + (r() - .5) * R * .14, R * .07, 0, 7); g.fill();
+        }
+        g.fillStyle = '#5a1a1a'; g.beginPath(); g.ellipse(fx, R * .58, R * .17, R * (.18 + r() * .08), 0, 0, 7); g.fill(); g.stroke();
+    } else if (mood === 'pain') {
+        for (const sd of [-1, 1]) {
+            g.beginPath(); g.moveTo(sd * (ex + R * .14), ey - R * .13); g.lineTo(sd * (ex - R * .1), ey); g.lineTo(sd * (ex + R * .14), ey + R * .13); g.stroke();
+        }
+        g.beginPath(); g.moveTo(-R * .28, R * .55);
+        for (let i = 1; i <= 4; i++) g.lineTo(-R * .28 + i * R * .14, R * .55 + (i % 2 ? -1 : 1) * R * .07);
+        g.stroke();
+    } else {
+        for (const sd of [-1, 1]) {
+            const cx = sd * ex, q = R * .14;
+            g.beginPath(); g.moveTo(cx - q, ey - q); g.lineTo(cx + q, ey + q); g.moveTo(cx + q, ey - q); g.lineTo(cx - q, ey + q); g.stroke();
+        }
+        g.beginPath(); g.moveTo(-R * .25, R * .52); g.lineTo(R * .25, R * .52); g.stroke();
+        g.fillStyle = '#e8748a'; g.beginPath(); g.ellipse(R * .08, R * .64, R * .1, R * .15, 0, 0, 7); g.fill(); g.stroke();
+    }
+    g.fillStyle = '#e59a78'; g.beginPath(); g.arc(fx * 1.5, R * .2, R * .11, 0, 7); g.fill();
+
+    // hat: cone flops against the motion
+    const tipx = clamp(-lvx * .0004 * L - (e.state === 'walk' ? e.dir : .5) * R * .5, -R * 1.5, R * 1.5), tipy = -R * (2.15 - Math.abs(tipx) / R * .4);
+    g.fillStyle = e.hat; g.strokeStyle = INK; g.lineWidth = 2.3 * U;
+    g.beginPath(); g.moveTo(-R * .82, -R * .6); g.quadraticCurveTo(tipx * .3, -R * 1.9, tipx, tipy); g.quadraticCurveTo(tipx * .5 + R * .5, -R * 1.2, R * .82, -R * .6); g.closePath();
+    g.fill(); g.stroke();
+    g.strokeStyle = INK; g.lineWidth = R * .36 + 3.4 * U;
+    g.beginPath(); g.moveTo(-R * .9, -R * .56); g.lineTo(R * .9, -R * .56); g.stroke();
+    g.strokeStyle = '#fff'; g.lineWidth = R * .36; g.stroke();
+    g.fillStyle = '#fff'; g.strokeStyle = INK; g.lineWidth = 2 * U;
+    g.beginPath(); g.arc(tipx, tipy, R * .25, 0, 7); g.fill(); g.stroke();
+    g.restore();
+    g.globalAlpha = 1;
+}
+
+function drawCountdown(nowMs, t) {
+    const g = ctx, { cx, cy, w, h, fs, tilt } = board;
+    const now = new Date(nowMs), y = now.getFullYear();
+    let xmas = new Date(y, 11, 25);
+    g.fillStyle = '#f4f0e4'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    if (now >= xmas && now < new Date(y, 11, 26)) {
+        g.font = `${fs}px ${FONT}`;
+        g.fillText("it's Christmas!", cx, cy, w * .88);
+        return;
+    }
+    if (now >= xmas) xmas = new Date(y + 1, 11, 25);
+    const s = Math.max(0, Math.floor((xmas - now) / 1000));
+    const two = n => String(n).padStart(2, '0');
+    const vals = [String(Math.floor(s / 86400)), two(Math.floor(s / 3600) % 24), two(Math.floor(s / 60) % 60), two(s % 60)];
+    const labs = ['days', 'hrs', 'min', 'sec'], gw = w * .9 / 4;
+    g.globalAlpha = .8; g.font = `${fs * .3}px ${FONT}`;
+    g.fillText('christmas in', cx, cy - h * .36);
+    for (let i = 0; i < 4; i++) {
+        const gx = cx + (i - 1.5) * gw;
+        g.globalAlpha = .95; g.font = `${fs}px ${FONT}`;
+        g.save(); g.translate(gx, cy + h * .02); g.rotate(tilt[i]); g.fillText(vals[i], 0, 0, gw * .8); g.restore();
+        g.globalAlpha = .75; g.font = `${fs * .3}px ${FONT}`;
+        g.fillText(labs[i], gx, cy + h * .35);
+        if (i < 3) { g.globalAlpha = .6; g.font = `${fs * .7}px ${FONT}`; g.fillText(':', gx + gw / 2, cy); }
+    }
+    g.globalAlpha = 1;
+}
+
+function drawFrame(t, nowMs) {
+    const g = ctx;
+    g.setTransform(DPR, 0, 0, DPR, 0, 0);
+    if (shake > .2) g.translate(rand(-shake, shake), rand(-shake, shake));
+    g.drawImage(bg, 0, 0, W, H);
+    g.drawImage(stains, 0, 0, W, H);
+
+    for (let i = 0; i < lights.length; i++) {
+        const l = lights[i], on = Math.sin(t * 2.2 + i * 1.9) > -.35;
+        if (on) { g.globalAlpha = .22; g.fillStyle = l.c; g.beginPath(); g.arc(l.x, l.y, 13 * U, 0, 7); g.fill(); }
+        g.globalAlpha = on ? 1 : .45;
+        g.fillStyle = l.c; g.strokeStyle = INK; g.lineWidth = 1.8;
+        g.beginPath(); g.ellipse(l.x, l.y, 4.5 * U, 6.5 * U, 0, 0, 7); g.fill(); g.stroke();
+    }
+    g.globalAlpha = 1;
+
+    drawCountdown(nowMs, t);
+
+    const order = elves.slice().sort((a, b) => (a.held - b.held) || (a.z - b.z));
+    for (const e of order) drawElf(e, t);
+
+    g.strokeStyle = g.fillStyle = BLOODS[0]; g.lineCap = 'round';
+    for (const d of drops) {
+        g.lineWidth = d.r * 1.7;
+        g.beginPath(); g.moveTo(d.x, d.y); g.lineTo(d.x - d.vx * .012, d.y - d.vy * .012); g.stroke();
+    }
+
+    g.textBaseline = 'middle';
+    const fs = Math.max(15, board.fs * .3);
+    if (kills > 0) {
+        const x = 16 + fs * .5, y = H - 14 - fs * .5, R = fs * .5;
+        g.fillStyle = '#f6c9a0'; g.strokeStyle = INK; g.lineWidth = 2;
+        g.beginPath(); g.arc(x, y, R, 0, 7); g.fill(); g.stroke();
+        g.beginPath();
+        for (const sd of [-1, 1]) {
+            const ex = x + sd * R * .4, q = R * .2;
+            g.moveTo(ex - q, y - q); g.lineTo(ex + q, y + q); g.moveTo(ex + q, y - q); g.lineTo(ex - q, y + q);
+        }
+        g.moveTo(x - R * .3, y + R * .5); g.lineTo(x + R * .3, y + R * .5); g.stroke();
+        g.fillStyle = INK; g.textAlign = 'left'; g.font = `${fs}px ${FONT}`;
+        g.fillText('× ' + kills, x + R + 8, y + 1);
+    }
+    if (!grabbedOnce) {
+        g.fillStyle = INK; g.globalAlpha = .55 + Math.sin(t * 3) * .15; g.textAlign = 'center'; g.font = `${fs}px ${FONT}`;
+        g.fillText('pick up an elf', W / 2, H - 14 - fs * .5);
+        g.globalAlpha = 1;
+    }
+}
+
+// ---------------------------------------------------------------- loop
+
+function target() { return portrait ? 5 : 7; }
+
+function substep() {
+    for (const gr of grabs.values()) {
+        const p = gr.e.p[gr.i], k = Math.min(1, SUB * 28);
+        gr.x += (gr.tx - gr.x) * k; gr.y += (gr.ty - gr.y) * k;
+        p.px = p.x; p.py = p.y; p.x = gr.x; p.y = gr.y;
+    }
+    for (const e of elves) if (e.state === 'rag') stepRag(e, SUB);
+    collideElves();
+}
+
+let last = 0, acc = 0;
+function frame(ms) {
+    const t = ms / 1000, dt = Math.min(.05, t - last || 0);
+    last = t;
+    acc += dt;
+    while (acc >= SUB) { substep(); acc -= SUB; }
+
+    for (const e of elves) updateElf(e, dt, t);
+    for (let i = scares.length - 1; i >= 0; i--) if ((scares[i].t -= dt) <= 0) scares.splice(i, 1);
+    stepDrops(dt);
+    shake *= Math.pow(.002, dt);
+
+    // tidy up old bodies, send in replacements
+    const corpses = elves.filter(e => e.dead && e.held === 0);
+    if (corpses.length > 5) corpses[0].deadT = Math.max(corpses[0].deadT, 12);
+    elves = elves.filter(e => e.alpha > 0 || e.held > 0);
+    if (elves.filter(e => !e.dead).length < target() && (spawnT -= dt) <= 0) {
+        const left = Math.random() < .5;
+        elves.push(makeElf(left ? -60 * U : W + 60 * U, left ? 1 : -1, true));
+        spawnT = rand(1.2, 2.6);
+    }
+
+    // old blood dries and fades, slowly
+    if ((fadeT += dt) > 2) {
+        fadeT = 0;
+        sctx.save(); sctx.setTransform(1, 0, 0, 1, 0, 0);
+        sctx.globalCompositeOperation = 'destination-out'; sctx.globalAlpha = .012;
+        sctx.fillRect(0, 0, stains.width, stains.height);
+        sctx.restore();
+    }
+
+    drawFrame(t, Date.now() + clockOffset);
+    requestAnimationFrame(frame);
+}
+
+// ---------------------------------------------------------------- hands
+
+function nearest(x, y) {
+    let best = null, bd = Infinity;
+    for (const e of elves) {
+        if (e.alpha < .5) continue;
+        const reach = Math.max(30, .3 * e.L);
+        for (let i = 0; i < e.p.length; i++) {
+            const p = e.p[i], d = Math.hypot(p.x - x, p.y - y) - p.r;
+            if (d < reach && d < bd) { bd = d; best = { e, i }; }
+        }
+    }
+    return best;
+}
+
+cv.addEventListener('pointerdown', ev => {
+    ev.preventDefault();
+    const hit = nearest(ev.clientX, ev.clientY);
+    if (!hit) return;
+    const { e, i } = hit;
+    if (e.state !== 'rag') toRag(e, 0, 0);
+    e.settle = 0; e.held++; e.p[i].pin = true;
+    grabs.set(ev.pointerId, { e, i, x: e.p[i].x, y: e.p[i].y, tx: ev.clientX, ty: ev.clientY });
+    try { cv.setPointerCapture(ev.pointerId); } catch (_) {}
+    cv.classList.add('holding');
+    grabbedOnce = true;
+});
+
+cv.addEventListener('pointermove', ev => {
+    const gr = grabs.get(ev.pointerId);
+    if (!gr) return;
+    const r = gr.e.p[gr.i].r;
+    gr.tx = clamp(ev.clientX, r, W - r);
+    gr.ty = clamp(ev.clientY, r, floorY + gr.e.z - r);
+});
+
+function release(ev) {
+    const gr = grabs.get(ev.pointerId);
+    if (!gr) return;
+    grabs.delete(ev.pointerId);
+    const e = gr.e;
+    e.held--;
+    let still = false;
+    for (const o of grabs.values()) if (o.e === e && o.i === gr.i) still = true;
+    if (!still) e.p[gr.i].pin = false;
+    const max = 3400 * U * SUB;
+    for (const p of e.p) {
+        const vx = p.x - p.px, vy = p.y - p.py, v = Math.hypot(vx, vy);
+        if (v > max) { p.px = p.x - vx / v * max; p.py = p.y - vy / v * max; }
+    }
+    if (grabs.size === 0) cv.classList.remove('holding');
+}
+cv.addEventListener('pointerup', release);
+cv.addEventListener('pointercancel', release);
+cv.addEventListener('contextmenu', ev => ev.preventDefault());
+
+// ---------------------------------------------------------------- sizing
+
+function resize() {
+    const oldW = W, oldU = U, oldFloor = floorY, oldStains = stains;
+    W = window.innerWidth; H = window.innerHeight;
+    DPR = Math.min(2, window.devicePixelRatio || 1);
+    cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+    portrait = H > W * 1.1;
+    HE = clamp(Math.min(W, H) * .15, 62, 110); U = HE / 100;
+    const band = Math.max(90, H * .17);
+    floorTop = H - band; floorY = floorTop + band * .45;
+
+    stains = document.createElement('canvas');
+    stains.width = cv.width; stains.height = cv.height;
+    sctx = stains.getContext('2d');
+    if (oldStains) sctx.drawImage(oldStains, 0, 0, stains.width, stains.height);
+    sctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    buildScene();
+
+    if (oldW === W && oldU === U && elves.length) {
+        // just the browser chrome moving: keep everyone, shift with the floor
+        const dy = floorY - oldFloor;
+        for (const e of elves) for (const p of e.p) { p.y += dy; p.py += dy; }
+        for (const gr of grabs.values()) { gr.y += dy; gr.ty += dy; }
+    } else {
+        grabs.clear(); drops = []; elves = [];
+        const n = target();
+        for (let i = 0; i < n; i++) elves.push(makeElf(W * (i + .5 + rand(-.3, .3)) / n, Math.random() < .5 ? 1 : -1, false));
+    }
+}
+
+window.addEventListener('resize', resize);
+resize();
+if (document.fonts && document.fonts.load) document.fonts.load(`40px "Gochi Hand"`).catch(() => {});
+window.__workshop = { get elves() { return elves; }, get kills() { return kills; }, get drops() { return drops.length; } };
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

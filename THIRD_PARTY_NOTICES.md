@@ -20,6 +20,9 @@ It is built with, and ships, the following third-party software, data and assets
 
 The bundled files are subset, static instances made by `tools/fonts/build_fonts.py`.
 
+- **Gochi Hand**, © 2011 Juan Pablo del Peral, Huerta Tipográfica. Used unmodified by `web/workshop.html`;
+  licence text in `web/fonts/GochiHand-OFL.txt`.
+
 ## Data
 
 `data/world.bin`, `data/delivery.png` and `data/world-report.json` are derived by
