@@ -207,6 +207,45 @@ export class Elf {
     return (cx < -2 && cy <= iso.roomD + 4) || (cy < -2 && cx <= iso.roomW + 4);
   }
 
+  // Tight 3D AABB of the elf's connected body (reachable from hip via uncut bones, so detached limbs
+  // flung across the room don't inflate the bounding box for isometric depth sorting!).
+  getBounds3D() {
+    const P = this.p;
+    const connected = new Set([2]);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const bone of this.s) {
+        if (bone.cut || bone.soft) continue;
+        if (connected.has(bone.a) && !connected.has(bone.b)) {
+          connected.add(bone.b);
+          changed = true;
+        } else if (connected.has(bone.b) && !connected.has(bone.a)) {
+          connected.add(bone.a);
+          changed = true;
+        }
+      }
+    }
+
+    let x0 = Infinity, x1 = -Infinity;
+    let y0 = Infinity, y1 = -Infinity;
+    let z0 = Infinity, z1 = -Infinity;
+    for (const idx of connected) {
+      const pt = P[idx];
+      const padXY = Math.max(8, pt.r * 0.85);
+      if (pt.x - padXY < x0) x0 = pt.x - padXY;
+      if (pt.x + padXY > x1) x1 = pt.x + padXY;
+      if (pt.y - padXY < y0) y0 = pt.y - padXY;
+      if (pt.y + padXY > y1) y1 = pt.y + padXY;
+      if (pt.z - pt.r < z0) z0 = pt.z - pt.r;
+      // Head has pointy elf hat rising slightly above head radius
+      const topPad = idx === 0 ? pt.r + 22 * this.scale : pt.r;
+      if (pt.z + topPad > z1) z1 = pt.z + topPad;
+    }
+
+    return { x0, x1, y0, y1, z0: Math.max(-420, z0), z1 };
+  }
+
   // 3D analytical 2-bone IK pose for standing / walking / working / panicking across the iso floor!
   pose(t) {
     const L = this.L;

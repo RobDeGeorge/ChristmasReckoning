@@ -65,6 +65,98 @@ export function screenToIsoGrabTarget(iso, mx, my, hoverZ, r) {
   return { x: tx, y: ty, z: tz };
 }
 
+// Exact 3D AABB topological painter's sort for 2.5D isometric projection (camera along +X, +Y, +Z).
+// Eliminates single-scalar (x + y) sorting glitches around rectangular furniture (fireplace/chimney,
+// workbench/saw, candy-cane spikes, crusher press) and lets elves walk cleanly in front of, behind,
+// or rest directly on top of 3D objects!
+export function sortIsoRenderables(items, iso) {
+  const n = items.length;
+  if (n <= 1) return items;
+
+  const { originX, originY, isoX, isoY } = iso;
+  const boxes = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const it = items[i];
+    boxes[i] = {
+      x0: it.x0, x1: it.x1,
+      y0: it.y0, y1: it.y1,
+      z0: it.z0, z1: it.z1,
+      // Exact 2D screen bounding box of the 3D AABB
+      sx0: originX + (it.x0 - it.y1) * isoX,
+      sx1: originX + (it.x1 - it.y0) * isoX,
+      sy0: originY + (it.x0 + it.y0) * isoY - it.z1,
+      sy1: originY + (it.x1 + it.y1) * isoY - it.z0,
+      camDepth: (it.x0 + it.x1 + it.y0 + it.y1 + it.z0 + it.z1) * 0.5,
+    };
+  }
+
+  const adj = Array.from({ length: n }, () => []);
+  const inDeg = new Int32Array(n);
+  const eps = 1.5;
+
+  for (let i = 0; i < n; i++) {
+    const A = boxes[i];
+    for (let j = i + 1; j < n; j++) {
+      const B = boxes[j];
+      // Only constrain draw order when 2D screen silhouettes actually overlap!
+      if (A.sx1 <= B.sx0 || B.sx1 <= A.sx0 || A.sy1 <= B.sy0 || B.sy1 <= A.sy0) {
+        continue;
+      }
+
+      const aBehindX = A.x1 <= B.x0 + eps;
+      const bBehindX = B.x1 <= A.x0 + eps;
+      const aBehindY = A.y1 <= B.y0 + eps;
+      const bBehindY = B.y1 <= A.y0 + eps;
+      const aBehindZ = A.z1 <= B.z0 + eps;
+      const bBehindZ = B.z1 <= A.z0 + eps;
+
+      const aBehind = aBehindX || aBehindY || aBehindZ;
+      const bBehind = bBehindX || bBehindY || bBehindZ;
+
+      if (aBehind && !bBehind) {
+        adj[i].push(j);
+        inDeg[j]++;
+      } else if (bBehind && !aBehind) {
+        adj[j].push(i);
+        inDeg[i]++;
+      } else if (A.camDepth <= B.camDepth) {
+        adj[i].push(j);
+        inDeg[j]++;
+      } else {
+        adj[j].push(i);
+        inDeg[i]++;
+      }
+    }
+  }
+
+  // Kahn's topological sort with deterministic camDepth tie-breaking (and cycle-safe fallback)
+  const visited = new Uint8Array(n);
+  const sorted = new Array(n);
+  for (let step = 0; step < n; step++) {
+    let pickIdx = -1;
+    let pickDeg = Infinity;
+    let pickDepth = Infinity;
+    for (let i = 0; i < n; i++) {
+      if (visited[i]) continue;
+      const deg = inDeg[i];
+      const depth = boxes[i].camDepth;
+      if (deg < pickDeg || (deg === pickDeg && depth < pickDepth)) {
+        pickIdx = i;
+        pickDeg = deg;
+        pickDepth = depth;
+      }
+    }
+    visited[pickIdx] = 1;
+    sorted[step] = items[pickIdx];
+    const outs = adj[pickIdx];
+    for (let k = 0; k < outs.length; k++) {
+      inDeg[outs[k]]--;
+    }
+  }
+
+  return sorted;
+}
+
 // Velocity helpers in 3D world units/s (substep-rate independent).
 export function setPointVel3D(p, vx, vy, vz) {
   const spd = Math.hypot(vx, vy, vz);

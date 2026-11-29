@@ -8,6 +8,7 @@ import {
   clamp,
   isoToScreen,
   screenToIsoGrabTarget,
+  sortIsoRenderables,
   setPointVel3D,
   clampPointVel3D,
   SwingingSign,
@@ -744,19 +745,24 @@ function render(time) {
   // 2b. Swinging arched elf door leaf with sticky 3D-projected blood splatters!
   scene.renderElfDoorLeaf(ctx, layout, fx.doorCanvas);
 
-  // 3. Depth-sorted isometric furniture/hazards + foreground elves!
-  // Held elves & high-flying elves render cleanly above foreground furniture.
+  // 3. Exact 3D AABB topological painter's sort for isometric furniture/hazards + foreground elves!
+  // Elves properly stand in front of, behind, or rest right on top of the workbench, saw, spikes, fireplace & press!
   const drawList = scene.getDepthRenderables(layout, time);
   for (const e of elves) {
     if (e.isBehindRoom(layout.iso)) continue;
-    const boost = e.held > 0 ? 4000 : (e.p[2].z > 120 ? 1800 : 0);
+    const b = e.getBounds3D();
     drawList.push({
-      depth: e.isoDepth + boost,
+      x0: b.x0,
+      x1: b.x1,
+      y0: b.y0,
+      y1: b.y1,
+      z0: b.z0,
+      z1: b.z1,
       draw: (c) => e.render(c, layout.iso, time),
     });
   }
-  drawList.sort((a, b) => a.depth - b.depth);
-  for (const item of drawList) {
+  const sortedDrawList = sortIsoRenderables(drawList, layout.iso);
+  for (const item of sortedDrawList) {
     item.draw(ctx);
   }
 

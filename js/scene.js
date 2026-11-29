@@ -1066,37 +1066,96 @@ export class WorkshopScene {
   }
 
   // ---- Depth-Sorted 3D Isometric Furniture & Hazards ----
-  // Returns renderable entries `{ depth, draw(ctx) }` merged with elves for proper occlusion!
+  // Returns exact 3D AABB renderable entries `{ x0, x1, y0, y1, z0, z1, draw(ctx) }`
+  // sorted topologically with elves so elves cleanly walk in front of, behind, or on top of every fixture!
   getDepthRenderables(layout, time) {
     const { iso, tree, fireplace, spikeBox, spikes, press, workbench, sawblade } = layout;
-    return [
+    const colW = 12;
+    const headerZ0 = press.topZ - 12;
+    const tx0 = workbench.x1 - 66;
+    const ty0 = workbench.y0 + 40;
+
+    const list = [
       {
-        depth: tree.x + tree.y,
+        x0: tree.x - 32, x1: tree.x + 32,
+        y0: tree.y - 32, y1: tree.y + 32,
+        z0: 0, z1: tree.h,
         draw: (ctx) => this._drawIsoTree(ctx, iso, tree, time),
       },
       {
-        depth: fireplace.x1 + (fireplace.y0 + fireplace.y1) * 0.5,
+        // x1 trimmed inside hearth face so elves burning in the open arch stay visible,
+        // while elves behind in Y (toward the tree) stay properly occluded behind fireplace & chimney!
+        x0: fireplace.x0, x1: fireplace.x1 - 24,
+        y0: fireplace.y0, y1: fireplace.y1,
+        z0: 0, z1: iso.wallH,
         draw: (ctx) => this._drawIsoFireplace(ctx, iso, fireplace, time),
       },
       {
-        depth: (spikeBox.x0 + spikeBox.x1) * 0.5 + (spikeBox.y0 + spikeBox.y1) * 0.5,
-        draw: (ctx) => this._drawIsoSpikes(ctx, iso, spikeBox, spikes, time),
+        x0: spikeBox.x0, x1: spikeBox.x1,
+        y0: spikeBox.y0, y1: spikeBox.y1,
+        z0: 0, z1: spikeBox.topZ,
+        draw: (ctx) => this._drawIsoSpikeBox(ctx, iso, spikeBox, spikes),
       },
       {
-        // Press anvil bed & back columns draw BEHIND elves resting on the bed!
-        depth: press.x0 + press.y0 + 18,
-        draw: (ctx) => this._drawIsoPressBack(ctx, iso, press, time),
+        x0: workbench.x0, x1: workbench.x1,
+        y0: workbench.y0, y1: workbench.y1,
+        z0: 0, z1: workbench.topZ,
+        draw: (ctx) => this._drawIsoWorkbenchTable(ctx, iso, workbench, sawblade),
       },
       {
-        // Press front columns, springs & heavy falling ram draw IN FRONT OF elves inside!
-        depth: press.x1 + press.y1 + 24,
+        x0: sawblade.x - sawblade.r, x1: sawblade.x + sawblade.r,
+        y0: sawblade.y - 5, y1: sawblade.y + 5,
+        z0: workbench.topZ, z1: workbench.topZ + sawblade.r + 3,
+        draw: (ctx) => this._drawIsoSawblade(ctx, iso, workbench, sawblade),
+      },
+      {
+        x0: tx0, x1: tx0 + 42,
+        y0: ty0, y1: ty0 + 24,
+        z0: workbench.topZ, z1: workbench.topZ + 32,
+        draw: (ctx) => this._drawIsoWorkbenchTrain(ctx, iso, workbench),
+      },
+      {
+        // Press anvil bed
+        x0: press.x0, x1: press.x1,
+        y0: press.y0, y1: press.y1,
+        z0: 0, z1: press.bedZ,
+        draw: (ctx) => this._drawIsoPressBed(ctx, iso, press),
+      },
+      {
+        // Press back-right steel column
+        x0: press.x1 - 3 - colW, x1: press.x1 - 3,
+        y0: press.y0 + 3, y1: press.y0 + 3 + colW,
+        z0: press.bedZ, z1: headerZ0,
+        draw: (ctx) => this._drawIsoPressColumn(ctx, iso, press.x1 - 3 - colW, press.y0 + 3, colW, press.bedZ, headerZ0),
+      },
+      {
+        // Press front-left steel column
+        x0: press.x0 + 3, x1: press.x0 + 3 + colW,
+        y0: press.y1 - 3 - colW, y1: press.y1 - 3,
+        z0: press.bedZ, z1: headerZ0,
+        draw: (ctx) => this._drawIsoPressColumn(ctx, iso, press.x0 + 3, press.y1 - 3 - colW, colW, press.bedZ, headerZ0),
+      },
+      {
+        // Press piston, moving ram block, top gantry & flashing warning beacon
+        x0: press.x0, x1: press.x1,
+        y0: press.y0, y1: press.y1,
+        z0: Math.max(press.bedZ + 1, this.pressRamZ), z1: press.topZ + 10,
         draw: (ctx) => this._drawIsoPressFront(ctx, iso, press, time),
       },
-      {
-        depth: (workbench.x0 + workbench.x1) * 0.5 + workbench.y1,
-        draw: (ctx) => this._drawIsoWorkbenchAndSaw(ctx, iso, workbench, sawblade),
-      },
     ];
+
+    // Add each sharpened candy-cane spike as its own 3D renderable!
+    for (let i = 0; i < spikes.length; i++) {
+      const sp = spikes[i];
+      list.push({
+        x0: sp.x - 7, x1: sp.x + 7,
+        y0: sp.y - 7, y1: sp.y + 7,
+        z0: spikeBox.topZ, z1: sp.tipZ,
+        draw: (ctx) => this._drawIsoSingleSpike(ctx, iso, spikeBox, sp, i, time),
+      });
+    }
+
+    return list;
   }
 
   _drawLightningBolt(ctx, x1, y1, x2, y2, segs = 5, jitter = 8, color = '#5ef2ff', lw = 2.4) {
@@ -1300,8 +1359,8 @@ export class WorkshopScene {
     ctx.restore();
   }
 
-  _drawIsoPressBack(ctx, iso, press, time) {
-    const { x0, x1, y0, y1, bedZ, topZ } = press;
+  _drawIsoPressBed(ctx, iso, press) {
+    const { x0, x1, y0, y1, bedZ } = press;
     ctx.save();
 
     // Ground drop shadow
@@ -1347,14 +1406,14 @@ export class WorkshopScene {
     ctx.fillText('CRUSH!', 0, 0.5);
     ctx.restore();
 
-    // Wide-open 2-pillar H-frame side columns at LEFT (x0, y1) and RIGHT (x1, y0)
-    // so the front & center crushing bay stays 100% unobstructed!
-    const colW = 12;
-    const headerZ0 = topZ - 12;
-    const colCols = { top: '#8d99a6', left: '#5f6973', right: '#74808c' };
-    this._isoBox(ctx, iso, x0 + 3, y1 - 3 - colW, bedZ, x0 + 3 + colW, y1 - 3, headerZ0, colCols, 2.2);
-    this._isoBox(ctx, iso, x1 - 3 - colW, y0 + 3, bedZ, x1 - 3, y0 + 3 + colW, headerZ0, colCols, 2.2);
+    ctx.restore();
+  }
 
+  _drawIsoPressColumn(ctx, iso, cx0, cy0, colW, z0, z1) {
+    ctx.save();
+    this._isoBox(ctx, iso, cx0, cy0, z0, cx0 + colW, cy0 + colW, z1, {
+      top: '#8d99a6', left: '#5f6973', right: '#74808c',
+    }, 2.2);
     ctx.restore();
   }
 
@@ -1604,7 +1663,7 @@ export class WorkshopScene {
     ctx.restore();
   }
 
-  _drawIsoSpikes(ctx, iso, box, spikes, time) {
+  _drawIsoSpikeBox(ctx, iso, box, spikes) {
     ctx.save();
     // Green festive wooden planter box
     this._isoBox(ctx, iso, box.x0, box.y0, 0, box.x1, box.y1, box.topZ, {
@@ -1631,73 +1690,74 @@ export class WorkshopScene {
     ctx.fillText('POINTY!', 0, 0);
     ctx.restore();
 
-    // Sort spikes back-to-front by isometric depth before drawing
-    const sortedSpikes = spikes.slice().sort((a, b) => (a.x + a.y) - (b.x + b.y));
-    for (let i = 0; i < sortedSpikes.length; i++) {
-      const sp = sortedSpikes[i];
+    // Neat dark socket ellipses on planter top where each candy cane emerges
+    const w = 14;
+    ctx.fillStyle = '#23592d';
+    for (const sp of spikes) {
       const base = isoToScreen(iso, sp.x, sp.y, box.topZ);
-      const tip = isoToScreen(iso, sp.x, sp.y, sp.tipZ);
-      const w = 14;
-
-      // Neat dark socket ellipse on planter top where the candy cane emerges
-      ctx.fillStyle = '#23592d';
       ctx.beginPath();
       ctx.ellipse(base.sx, base.sy, w * 0.62, w * 0.30, 0, 0, Math.PI * 2);
       ctx.fill();
-
-      const traceSpike = () => {
-        ctx.beginPath();
-        ctx.moveTo(base.sx - w * 0.5, base.sy);
-        ctx.lineTo(base.sx - w * 0.4, tip.sy + 18);
-        ctx.lineTo(tip.sx, tip.sy);
-        ctx.lineTo(base.sx + w * 0.4, tip.sy + 18);
-        ctx.lineTo(base.sx + w * 0.5, base.sy);
-        ctx.quadraticCurveTo(base.sx, base.sy + 4, base.sx - w * 0.5, base.sy);
-        ctx.closePath();
-      };
-
-      ctx.save();
-      traceSpike();
-      ctx.fillStyle = '#fff9f2';
-      ctx.fill();
-
-      // Clipped diagonal red peppermint stripes
-      ctx.save();
-      ctx.clip();
-      ctx.strokeStyle = '#df2929';
-      ctx.lineWidth = 5.5;
-      for (let sy = tip.sy - 8; sy < base.sy + 14; sy += 14) {
-        ctx.beginPath();
-        ctx.moveTo(base.sx - 16, sy);
-        ctx.lineTo(base.sx + 16, sy + 10);
-        ctx.stroke();
-      }
-      ctx.restore();
-
-      // Rebuild spike path before stroking outer ink outline (avoids stroking the last stripe!)
-      traceSpike();
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 2.6;
-      ctx.lineJoin = 'round';
-      ctx.stroke();
-
-      // Sparkle glint on razor sharp tip
-      const glint = 0.5 + 0.5 * Math.sin(time * 4.5 + i * 2.1);
-      if (glint > 0.72) {
-        const gs = (glint - 0.72) * 24;
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(tip.sx - gs, tip.sy); ctx.lineTo(tip.sx + gs, tip.sy);
-        ctx.moveTo(tip.sx, tip.sy - gs); ctx.lineTo(tip.sx, tip.sy + gs);
-        ctx.stroke();
-      }
-      ctx.restore();
     }
     ctx.restore();
   }
 
-  _drawIsoWorkbenchAndSaw(ctx, iso, wb, saw) {
+  _drawIsoSingleSpike(ctx, iso, box, sp, i, time) {
+    const base = isoToScreen(iso, sp.x, sp.y, box.topZ);
+    const tip = isoToScreen(iso, sp.x, sp.y, sp.tipZ);
+    const w = 14;
+
+    const traceSpike = () => {
+      ctx.beginPath();
+      ctx.moveTo(base.sx - w * 0.5, base.sy);
+      ctx.lineTo(base.sx - w * 0.4, tip.sy + 18);
+      ctx.lineTo(tip.sx, tip.sy);
+      ctx.lineTo(base.sx + w * 0.4, tip.sy + 18);
+      ctx.lineTo(base.sx + w * 0.5, base.sy);
+      ctx.quadraticCurveTo(base.sx, base.sy + 4, base.sx - w * 0.5, base.sy);
+      ctx.closePath();
+    };
+
+    ctx.save();
+    traceSpike();
+    ctx.fillStyle = '#fff9f2';
+    ctx.fill();
+
+    // Clipped diagonal red peppermint stripes
+    ctx.save();
+    ctx.clip();
+    ctx.strokeStyle = '#df2929';
+    ctx.lineWidth = 5.5;
+    for (let sy = tip.sy - 8; sy < base.sy + 14; sy += 14) {
+      ctx.beginPath();
+      ctx.moveTo(base.sx - 16, sy);
+      ctx.lineTo(base.sx + 16, sy + 10);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Rebuild spike path before stroking outer ink outline
+    traceSpike();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.6;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+
+    // Sparkle glint on razor sharp tip
+    const glint = 0.5 + 0.5 * Math.sin(time * 4.5 + i * 2.1);
+    if (glint > 0.72) {
+      const gs = (glint - 0.72) * 24;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(tip.sx - gs, tip.sy); ctx.lineTo(tip.sx + gs, tip.sy);
+      ctx.moveTo(tip.sx, tip.sy - gs); ctx.lineTo(tip.sx, tip.sy + gs);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  _drawIsoWorkbenchTable(ctx, iso, wb, saw) {
     ctx.save();
     const { x0, x1, y0, y1, topZ } = wb;
 
@@ -1742,19 +1802,12 @@ export class WorkshopScene {
       top: '#dba367', left: '#c4864b', right: '#a36834',
     }, 2.8);
 
-    // Spinning Circular Toy Sawblade properly projected into the isometric vertical X-Z plane!
-    // Aligned 100% flush with the diagonal recessed slot on the tabletop!
+    // Dark recessed tabletop saw slot cleanly matching the exact blade width
     const sc = isoToScreen(iso, saw.x, saw.y, topZ);
     const isoLen = Math.hypot(iso.isoX, iso.isoY);
-    const ux = iso.isoX / isoLen;
-    const uy = iso.isoY / isoLen;
-
     ctx.save();
     ctx.translate(sc.sx, sc.sy);
-    // Transform local (u, v) -> screen: u runs along the diagonal tabletop slot, v runs vertically!
-    ctx.transform(ux, uy, 0, 1, 0, 0);
-
-    // Dark recessed tabletop saw slot cleanly matching the exact blade width
+    ctx.transform(iso.isoX / isoLen, iso.isoY / isoLen, 0, 1, 0, 0);
     ctx.strokeStyle = '#24140e';
     ctx.lineWidth = 5.5;
     ctx.lineCap = 'round';
@@ -1762,6 +1815,21 @@ export class WorkshopScene {
     ctx.moveTo(-saw.r - 6, 0);
     ctx.lineTo(saw.r + 6, 0);
     ctx.stroke();
+    ctx.restore();
+
+    ctx.restore();
+  }
+
+  _drawIsoSawblade(ctx, iso, wb, saw) {
+    // Spinning Circular Toy Sawblade properly projected into the isometric vertical X-Z plane!
+    const sc = isoToScreen(iso, saw.x, saw.y, wb.topZ);
+    const isoLen = Math.hypot(iso.isoX, iso.isoY);
+    const ux = iso.isoX / isoLen;
+    const uy = iso.isoY / isoLen;
+
+    ctx.save();
+    ctx.translate(sc.sx, sc.sy);
+    ctx.transform(ux, uy, 0, 1, 0, 0);
 
     // Clip bottom half of spinning blade cleanly right at the slot line (v <= 0)!
     ctx.beginPath();
@@ -1798,17 +1866,19 @@ export class WorkshopScene {
     ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(0, 0, 7.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     ctx.restore();
+  }
 
-    // Cute miniature wooden toy train sitting on the far right of the workbench!
+  _drawIsoWorkbenchTrain(ctx, iso, wb) {
+    const { x1, y0, topZ } = wb;
     const tx0 = x1 - 66;
     const ty0 = y0 + 40;
+    ctx.save();
     this._isoBox(ctx, iso, tx0, ty0, topZ + 4, tx0 + 42, ty0 + 24, topZ + 18, {
       top: '#e8493f', left: '#d9382e', right: '#b0271e',
     }, 2);
     this._isoBox(ctx, iso, tx0 + 20, ty0 + 2, topZ + 18, tx0 + 40, ty0 + 22, topZ + 31, {
       top: '#4db35e', left: '#3c9a4c', right: '#2c7839',
     }, 2);
-    // Tiny yellow train wheels on the front-left side
     for (const wx of [tx0 + 10, tx0 + 32]) {
       const wp = isoToScreen(iso, wx, ty0 + 24, topZ + 5);
       ctx.fillStyle = '#f4c542';
@@ -1816,7 +1886,6 @@ export class WorkshopScene {
       ctx.lineWidth = 1.8;
       ctx.beginPath(); ctx.arc(wp.sx, wp.sy, 4.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     }
-
     ctx.restore();
   }
 
