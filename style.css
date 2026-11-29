@@ -96,6 +96,10 @@ html, body {
   color: #182b15;
 }
 
+.wood-btn.scene-btn {
+  background: linear-gradient(180deg, #ffe299 0%, #f0b857 55%, #d69335 100%);
+}
+
 .btn-svg {
   width: 18px;
   height: 18px;

@@ -327,7 +327,96 @@ try {
   const hasCleanBtn = await evalJS('Boolean(document.getElementById("btn-clean"))');
   assert(!hasCleanBtn, 'Tidy Up button should be removed');
 
-  // 2. Portrait Mobile (390x844) with touch emulation
+  // 1b. Switch to Reindeer Stables via the HUD scene switcher button & test ALL stable hazards!
+  await evalJS('document.getElementById("btn-scene").click()');
+  await sleep(600);
+  const st0 = await evalJS('window.__WORKSHOP__.getState()');
+  assert(st0.sceneId === 'stables', `expected sceneId="stables", got ${st0.sceneId}`);
+  assert(st0.reindeerCount === 4 && st0.elfCount === 3, `expected 4 reindeer & 3 elves in Stables, got ${st0.reindeerCount}/${st0.elfCount}`);
+  await shot('stables-initial');
+
+  const ssc = st0.viewScale;
+
+  // Test Hanging Oil Lantern (Fire) -> then drag burning actor into Hay Bay to trigger HAY FIRE!!
+  const lantern = st0.layout.lantern;
+  const lanternScr = isoProj(st0.layout.iso, lantern.x, lantern.y, lantern.z);
+  await grabElfAndDrag(
+    (s) => s.actors.find((a) => a.species === 'reindeer' && a.alive && a.overFloor) || s.actors[0],
+    lanternScr.sx * ssc,
+    lanternScr.sy * ssc,
+    { holdMs: 80 }
+  );
+  const stFire = await waitFor((s) => s.actors.some((a) => a.onFire), 1600);
+  assert(stFire.actors.some((a) => a.onFire), 'expected actor to ignite on the hanging oil lantern');
+  await shot('stables-lantern-fire');
+
+  // Toss the burning reindeer into the Golden Hay Bay -> triggers hay poof & roaring hay bay fire!
+  const bayR = stFire.layout.hayBays[0];
+  const bayRScr = isoProj(stFire.layout.iso, bayR.centerX, bayR.centerY, bayR.topZ + 10);
+  await grabElfAndDrag(
+    (s) => s.actors.find((a) => a.onFire && a.overFloor) || s.actors[0],
+    bayRScr.sx * ssc,
+    bayRScr.sy * ssc,
+    { holdMs: 120 }
+  );
+  const stHayFire = await waitFor((s) => (s.hayFire && s.hayFire[bayR.id] > 0), 1600);
+  assert(stHayFire.hayFire && stHayFire.hayFire[bayR.id] > 0, 'expected burning actor to ignite hay bay');
+  await shot('stables-hay-fire');
+
+  // Test Hanging Icicles (Impale!) — lift an elf or reindeer up onto a hanging icicle tip!
+  const ic = st0.layout.icicles.find((c) => c.id === 'ic_r2') || st0.layout.icicles[0];
+  const icScr = isoProj(st0.layout.iso, ic.x, ic.y, ic.tipZ);
+  await grabElfAndDrag(
+    (s) => s.actors.find((a) => a.alive && !a.impaled && !a.onFire && a.overFloor) || s.actors[0],
+    icScr.sx * ssc,
+    icScr.sy * ssc,
+    { holdMs: 100 }
+  );
+  const stIcicle = await waitFor((s) => s.actors.some((a) => a.impaled), 1600);
+  assert(stIcicle.actors.some((a) => a.impaled), 'expected actor to be impaled on hanging icicle');
+  await shot('stables-icicle-impale');
+
+  // Test Watering Trough plop (reindeer splashes right into the water basin!)
+  const tr = st0.layout.trough;
+  const trScr = isoProj(st0.layout.iso, tr.centerX, tr.centerY, tr.waterZ);
+  await grabElfAndDrag(
+    (s) => s.actors.find((a) => a.species === 'reindeer' && a.alive && !a.impaled && a.overFloor) || s.actors[0],
+    trScr.sx * ssc,
+    trScr.sy * ssc,
+    { holdMs: 110 }
+  );
+  const stSplash = await waitFor((s) => s.troughSplash > 0, 1500);
+  assert(stSplash.troughSplash > 0, 'expected reindeer to splash into the watering trough');
+  await shot('stables-water-splash');
+
+  // Test Electrified Light Pole (X-ray shock!)
+  const pole = st0.layout.lightPoles[0];
+  const poleScr = isoProj(st0.layout.iso, pole.x, pole.y, pole.centerZ);
+  await grabElfAndDrag(
+    (s) => s.actors.find((a) => a.species === 'reindeer' && a.alive && !a.impaled && a.overFloor) ||
+      s.actors.find((a) => !a.impaled && a.overFloor) || s.actors[0],
+    poleScr.sx * ssc,
+    poleScr.sy * ssc,
+    { holdMs: 90 }
+  );
+  const stShock = await waitFor(
+    (s) => (s.poleShock && Object.values(s.poleShock).some((v) => v > 0)) || s.actors.some((a) => a.shockTimer > 0),
+    1600
+  );
+  assert(
+    (stShock.poleShock && Object.values(stShock.poleShock).some((v) => v > 0)) || stShock.actors.some((a) => a.shockTimer > 0),
+    'expected electrified light pole to shock actor'
+  );
+  await shot('stables-electric-pole');
+
+  // Test Barn Gate spawn button (spawns a new reindeer & opens barn gate!)
+  const prevReindeer = stShock.reindeerCount;
+  await evalJS('document.getElementById("btn-spawn").click()');
+  const stGate = await waitFor((s) => s.doorOpen > 0.1 || s.reindeerCount > prevReindeer, 1200);
+  assert(stGate.doorOpen > 0.1 || stGate.reindeerCount > prevReindeer, 'expected barn gate to swing open and spawn a reindeer');
+  await shot('stables-action');
+
+  // 2. Portrait Mobile (390x844) with touch emulation — Workshop & Stables!
   await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   await cdp('Emulation.setDeviceMetricsOverride', {
     width: 390, height: 844, deviceScaleFactor: 2, mobile: true,
@@ -338,8 +427,14 @@ try {
   assert(m0.isCompact && m0.elfCount === 5, `expected compact mobile layout with 5 elves, got ${m0.isCompact}/${m0.elfCount}`);
   await shot('mobile-christmas');
 
+  await cdp('Page.navigate', { url: baseUrl + '?scene=stables' });
+  await sleep(800);
+  const ms0 = await evalJS('window.__WORKSHOP__.getState()');
+  assert(ms0.sceneId === 'stables' && ms0.isCompact && ms0.reindeerCount === 3 && ms0.elfCount === 2, `expected compact mobile stables with 3 reindeer & 2 elves, got ${ms0.sceneId}/${ms0.reindeerCount}/${ms0.elfCount}`);
+  await shot('mobile-stables');
+
   assert(errors.length === 0, `Browser errors:\n${errors.join('\n')}`);
-  console.log('Smoke test passed (desktop + mobile, zero errors).');
+  console.log('Smoke test passed (Workshop + Stables, desktop + mobile, zero errors).');
 } finally {
   ws.close();
   chrome.kill();

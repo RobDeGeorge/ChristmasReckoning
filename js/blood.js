@@ -7,6 +7,9 @@ const BLOOD_PALETTE = ['#cc1118', '#b50c14', '#df1c24', '#940910', '#e8292f'];
 const SPARK_PALETTE = ['#ffe066', '#ff9f1c', '#ffffff', '#ff595e'];
 const ELECTRIC_PALETTE = ['#5ef2ff', '#ffffff', '#ffe866', '#38d9ff'];
 const GLASS_PALETTE = ['#dff6ff', '#b5e8ff', '#ffffff', '#8ad2f2'];
+const ICE_PALETTE = ['#d6f4ff', '#9be2ff', '#ffffff', '#6ac8f5'];
+const WATER_PALETTE = ['#56b4e9', '#8cd4ff', '#c9ecff', '#3898d4', '#ffffff'];
+const STRAW_PALETTE = ['#f4c95d', '#e5b243', '#ffd978', '#c9932c'];
 const FIRE_PALETTE = ['#ffea00', '#ff9e00', '#ff5400', '#e52521'];
 
 function rand(min, max) {
@@ -18,16 +21,16 @@ function pick(arr) {
 }
 
 export class EffectsManager {
-  constructor(worldW, worldH, signW, signH) {
+  constructor(worldW, worldH, signW, signH, opts = {}) {
     this.worldW = worldW;
     this.worldH = worldH;
     this.signW = signW;
     this.signH = signH;
 
     // Persistent room-local splatter canvases (locked to 3D floorboards & walls across ALL resizes!)
-    this.roomW = 520;
-    this.roomD = 520;
-    this.wallH = 212;
+    this.roomW = opts.roomW ?? 520;
+    this.roomD = opts.roomD ?? 520;
+    this.wallH = opts.wallH ?? 212;
     this.surfScale = 1.5;
 
     this.floorCanvas = document.createElement('canvas');
@@ -54,9 +57,10 @@ export class EffectsManager {
     this.signCanvas.height = Math.ceil(signH);
     this.signCtx = this.signCanvas.getContext('2d');
 
-    // Persistent splatter canvas in door-local world coordinates (sticky blood on the swinging elf door!)
-    this.doorW = 82;
-    this.doorH = 96;
+    // Persistent splatter canvas in door/gate-local world coordinates (sticky blood on swinging entry!)
+    this.doorW = opts.doorW ?? 82;
+    this.doorH = opts.doorH ?? 96;
+    this.doorShape = opts.doorShape ?? 'arch';
     this.doorScale = 2;
     this.doorCanvas = document.createElement('canvas');
     this.doorCanvas.width = Math.ceil(this.doorW * this.doorScale);
@@ -276,6 +280,7 @@ export class EffectsManager {
   _doorTopZ(door, u) {
     const w = door.x1 - door.x0;
     if (u < 0 || u > w) return -1;
+    if (this.doorShape === 'rect' || door.shape === 'rect') return door.h;
     const archStartZ = door.h - w * 0.48;
     const c = (2 * u) / w - 1;
     return archStartZ + (door.h - archStartZ) * Math.sqrt(Math.max(0, 1 - c * c));
@@ -289,9 +294,17 @@ export class EffectsManager {
 
   _traceDoorArchOnWallRight(ctx, door) {
     const { x0, x1, h } = door;
+    const wh = this.wallH;
+    if (this.doorShape === 'rect' || door.shape === 'rect') {
+      ctx.moveTo(x0, wh);
+      ctx.lineTo(x0, wh - h);
+      ctx.lineTo(x1, wh - h);
+      ctx.lineTo(x1, wh);
+      ctx.closePath();
+      return;
+    }
     const w = x1 - x0;
     const archStartZ = h - w * 0.48;
-    const wh = this.wallH;
     ctx.moveTo(x0, wh);
     ctx.lineTo(x0, wh - archStartZ);
     const steps = 12;
@@ -309,6 +322,11 @@ export class EffectsManager {
   _traceDoorArchLocal(ctx) {
     const w = this.doorW;
     const h = this.doorH;
+    if (this.doorShape === 'rect') {
+      ctx.beginPath();
+      ctx.rect(0, 0, w, h);
+      return;
+    }
     const archStartZ = h - w * 0.48;
     const archStartDv = h - archStartZ;
     ctx.beginPath();
@@ -636,6 +654,77 @@ export class EffectsManager {
     }
   }
 
+  // Sparkling frosty icicle shards when skewered or struck!
+  burstIce3D(rx, ry, rz, count = 16) {
+    for (let i = 0; i < count && this.particles.length < 560; i++) {
+      const a = rand(0, Math.PI * 2);
+      const spd = rand(80, 290);
+      this.particles.push({
+        type: 'glass',
+        x: rx + rand(-10, 10),
+        y: ry + rand(-10, 10),
+        z: Math.max(4, rz + rand(-12, 12)),
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        vz: rand(40, 240),
+        r: rand(3.5, 8.2),
+        rot: rand(0, Math.PI * 2),
+        vrot: rand(-15, 15),
+        life: rand(0.55, 1.25),
+        maxLife: 1.25,
+        color: pick(ICE_PALETTE),
+        isWood: false,
+        gravity: 1450,
+      });
+    }
+  }
+
+  // Splashy cartoon water droplets when an elf or reindeer plops into the watering trough!
+  burstWater3D(rx, ry, rz, count = 24) {
+    for (let i = 0; i < count && this.particles.length < 560; i++) {
+      const a = rand(0, Math.PI * 2);
+      const spd = rand(55, 220);
+      this.particles.push({
+        type: 'water',
+        x: rx + rand(-18, 18),
+        y: ry + rand(-12, 12),
+        z: Math.max(8, rz + rand(-2, 10)),
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        vz: rand(130, 340),
+        r: rand(2.6, 5.8),
+        life: rand(0.45, 0.95),
+        maxLife: 0.95,
+        color: pick(WATER_PALETTE),
+        gravity: 1350,
+      });
+    }
+  }
+
+  // Golden hay & straw stalks flying out of stable hay bays!
+  burstStraw3D(rx, ry, rz, count = 18) {
+    for (let i = 0; i < count && this.particles.length < 560; i++) {
+      const a = rand(0, Math.PI * 2);
+      const spd = rand(65, 250);
+      this.particles.push({
+        type: 'straw',
+        x: rx + rand(-16, 16),
+        y: ry + rand(-16, 16),
+        z: Math.max(4, rz + rand(-4, 14)),
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        vz: rand(90, 270),
+        r: rand(5.5, 10.5),
+        rot: rand(0, Math.PI * 2),
+        vrot: rand(-11, 11),
+        life: rand(0.65, 1.35),
+        maxLife: 1.35,
+        color: pick(STRAW_PALETTE),
+        gravity: 680,
+      });
+    }
+  }
+
   emitFlame3D(rx, ry, rz, count = 2) {
     for (let i = 0; i < count && this.particles.length < 540; i++) {
       this.particles.push({
@@ -937,12 +1026,12 @@ export class EffectsManager {
           this.particles.splice(i, 1);
           continue;
         }
-      } else if (p.type === 'glass') {
+      } else if (p.type === 'glass' || p.type === 'straw') {
         p.rot += p.vrot * dt;
-        // Bounce glass shards lightly off interior floorboards
+        // Bounce shards / flutter straw lightly off interior floorboards
         if (p.z <= 1 && p.x >= 0 && p.x <= iso.roomW && p.y >= 0 && p.y <= iso.roomD && p.vz < 0) {
           p.z = 1;
-          p.vz = -p.vz * 0.32;
+          p.vz = -p.vz * (p.type === 'straw' ? 0.18 : 0.32);
           p.vx *= 0.68;
           p.vy *= 0.68;
           p.vrot *= 0.6;
@@ -1031,7 +1120,7 @@ export class EffectsManager {
       ctx.save();
       ctx.globalAlpha = p.type === 'smoke' ? alpha * 0.48 : alpha;
 
-      if (p.type === 'blood') {
+      if (p.type === 'blood' || p.type === 'water') {
         const ang = Math.atan2(svy, svx);
         const spd = Math.hypot(svx, svy);
         const elong = Math.min(2.4, 1 + spd * 0.0022);
@@ -1064,6 +1153,16 @@ export class EffectsManager {
           ctx.lineTo(-p.r * 0.62, p.r * 0.45);
           ctx.closePath();
         }
+        ctx.fill();
+        ctx.stroke();
+      } else if (p.type === 'straw') {
+        ctx.translate(scr.sx, scr.sy);
+        ctx.rotate(p.rot);
+        ctx.fillStyle = p.color;
+        ctx.strokeStyle = '#2a1710';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.roundRect(-p.r, -1.7, p.r * 2, 3.4, 1.5);
         ctx.fill();
         ctx.stroke();
       } else if (p.type === 'craft') {

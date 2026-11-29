@@ -7,6 +7,7 @@ export class WorkshopAudio {
     this.musicEnabled = false;
     this.musicTimer = null;
     this.musicStep = 0;
+    this.musicTheme = 'workshop';
     this.noiseBuffer = null;
     this.lastSplatTime = 0;
     this.lastScreamTime = 0;
@@ -15,6 +16,9 @@ export class WorkshopAudio {
     this.lastZapTime = 0;
     this.lastVoidFallTime = 0;
     this.lastCraftTime = 0;
+    this.lastReindeerTime = 0;
+    this.lastHayTime = 0;
+    this.lastSplashTime = 0;
   }
 
   unlock() {
@@ -62,6 +66,15 @@ export class WorkshopAudio {
       this._startMusicLoop();
     } else {
       this._stopMusicLoop();
+    }
+  }
+
+  setMusicTheme(theme) {
+    if (this.musicTheme === theme) return;
+    this.musicTheme = theme;
+    this.musicStep = 0;
+    if (this.musicEnabled) {
+      this._startMusicLoop();
     }
   }
 
@@ -681,7 +694,230 @@ export class WorkshopAudio {
     src.stop(now + 0.19);
   }
 
-  // Cheerful, slightly eerie music-box rendition of "Deck the Halls"
+  // Startled cartoon reindeer honk-snort + collar jingle when grabbed!
+  playReindeerGrab() {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
+    const g = this.ctx.createGain();
+
+    osc.type = 'sawtooth';
+    const base = 210 + Math.random() * 55;
+    osc.frequency.setValueAtTime(base, now);
+    osc.frequency.exponentialRampToValueAtTime(base * 1.45, now + 0.09);
+    osc.frequency.exponentialRampToValueAtTime(base * 0.92, now + 0.21);
+
+    filter.type = 'bandpass';
+    filter.frequency.value = 620;
+    filter.Q.value = 2.2;
+
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.18, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+
+    osc.connect(filter);
+    filter.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.23);
+
+    // Quick sleigh-bell collar jingle
+    this._playJingleChime(now + 0.02, 0.06);
+  }
+
+  // Panicked brassy cartoon reindeer bellow/bray!
+  playReindeerBellow(panicLevel = 1) {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastReindeerTime < 0.16) return;
+    this.lastReindeerTime = now;
+
+    const dur = 0.28 + Math.random() * 0.20;
+    const osc = this.ctx.createOscillator();
+    const lfo = this.ctx.createOscillator();
+    const lfoGain = this.ctx.createGain();
+    const filter = this.ctx.createBiquadFilter();
+    const g = this.ctx.createGain();
+
+    osc.type = 'sawtooth';
+    const f0 = 185 + Math.random() * 65 * panicLevel;
+    osc.frequency.setValueAtTime(f0, now);
+    osc.frequency.exponentialRampToValueAtTime(f0 * 1.32, now + dur * 0.3);
+    osc.frequency.exponentialRampToValueAtTime(f0 * 0.72, now + dur);
+
+    lfo.frequency.value = 20 + Math.random() * 10;
+    lfoGain.gain.value = 22;
+    lfo.connect(lfoGain);
+    lfoGain.connect(osc.frequency);
+
+    filter.type = 'bandpass';
+    filter.frequency.value = 540 + Math.random() * 180;
+    filter.Q.value = 2.0;
+
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.16, now + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    osc.connect(filter);
+    filter.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    lfo.start(now);
+    osc.stop(now + dur + 0.02);
+    lfo.stop(now + dur + 0.02);
+  }
+
+  // Splashy plop into the watering trough!
+  playWaterSplash() {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastSplashTime < 0.10) return;
+    this.lastSplashTime = now;
+
+    // Low bubbly plop
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(190, now);
+    osc.frequency.exponentialRampToValueAtTime(520, now + 0.09);
+    osc.frequency.exponentialRampToValueAtTime(240, now + 0.16);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.22, now + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.19);
+
+    // Filtered white-noise water spray
+    if (this.noiseBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1400, now);
+      bp.frequency.exponentialRampToValueAtTime(480, now + 0.28);
+      bp.Q.value = 0.9;
+
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.001, now);
+      ng.gain.linearRampToValueAtTime(0.24, now + 0.02);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.30);
+      src.connect(bp);
+      bp.connect(ng);
+      ng.connect(this.ctx.destination);
+      src.start(now);
+      src.stop(now + 0.32);
+    }
+  }
+
+  // Crispy golden straw rustle & soft thump when tossed into a hay bay
+  playHayPoof() {
+    if (!this._canPlaySfx() || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastHayTime < 0.09) return;
+    this.lastHayTime = now;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1900 + Math.random() * 500, now);
+    bp.frequency.exponentialRampToValueAtTime(700, now + 0.22);
+    bp.Q.value = 1.3;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.20, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.ctx.destination);
+    src.start(now);
+    src.stop(now + 0.25);
+  }
+
+  // Crystalline ice spike crunch + impale squelch
+  playIcicleImpale() {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+    for (let i = 0; i < 3; i++) {
+      const t = now + i * 0.022;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      const f = 2400 + Math.random() * 2000;
+      osc.frequency.setValueAtTime(f, t);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.72, t + 0.14);
+      g.gain.setValueAtTime(0.11, t);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + 0.15);
+      osc.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.16);
+    }
+    this.playSplat(0.95);
+  }
+
+  // Oil lantern glass clink + flame whoosh
+  playLanternFlare() {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(1650, now);
+    osc.frequency.exponentialRampToValueAtTime(980, now + 0.09);
+    g.gain.setValueAtTime(0.11, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.10);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.11);
+    this.playFireWhoosh();
+  }
+
+  // Barn gate wooden swing + cheerful sleigh-bell jingle!
+  playBarnGate() {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(145, now);
+    osc.frequency.linearRampToValueAtTime(195, now + 0.18);
+    osc.frequency.linearRampToValueAtTime(130, now + 0.30);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.13, now + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.34);
+
+    this._playJingleChime(now + 0.05, 0.09);
+    this._playJingleChime(now + 0.15, 0.07);
+  }
+
+  _playJingleChime(startTime, vol = 0.08) {
+    if (!this.ctx) return;
+    for (const f of [2637, 3520, 4186]) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = f + (Math.random() - 0.5) * 60;
+      g.gain.setValueAtTime(vol * 0.5, startTime);
+      g.gain.exponentialRampToValueAtTime(0.0008, startTime + 0.18);
+      osc.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(startTime);
+      osc.stop(startTime + 0.19);
+    }
+  }
+
+  // Cheerful, slightly eerie music-box rendition of "Deck the Halls" or "Jingle Bells"
   _playMusicBoxNote(midi) {
     if (!this.ctx || this.ctx.state !== 'running' || midi === null) return;
     const freq = 440 * Math.pow(2, (midi - 69) / 12);
@@ -718,7 +954,7 @@ export class WorkshopAudio {
 
   _startMusicLoop() {
     this._stopMusicLoop();
-    const melody = [
+    const deckTheHalls = [
       79, null, null, 77, 76, null, 74, null,
       72, null, 74, null, 76, null, 72, null,
       74, 76, 77, 74, 76, null, null, 74,
@@ -736,6 +972,25 @@ export class WorkshopAudio {
       81, 81, 81, 81, 79, null, null, 77,
       76, null, 74, null, 72, null, null, null,
     ];
+    const jingleBells = [
+      76, null, 76, null, 76, null, null, null,
+      76, null, 76, null, 76, null, null, null,
+      76, null, 79, null, 72, null, null, 74,
+      76, null, null, null, null, null, null, null,
+      77, null, 77, null, 77, null, null, 77,
+      77, null, 76, null, 76, null, 76, 76,
+      76, null, 74, null, 74, null, 76, null,
+      74, null, null, null, 79, null, null, null,
+      76, null, 76, null, 76, null, null, null,
+      76, null, 76, null, 76, null, null, null,
+      76, null, 79, null, 72, null, null, 74,
+      76, null, null, null, null, null, null, null,
+      77, null, 77, null, 77, null, null, 77,
+      77, null, 76, null, 76, null, 76, 76,
+      79, null, 79, null, 77, null, 74, null,
+      72, null, null, null, null, null, null, null,
+    ];
+    const melody = this.musicTheme === 'stables' ? jingleBells : deckTheHalls;
     this.musicTimer = window.setInterval(() => {
       if (!this.musicEnabled) return;
       const note = melody[this.musicStep % melody.length];

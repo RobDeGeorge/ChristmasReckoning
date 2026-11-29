@@ -43,17 +43,24 @@ node tools/smoke.mjs
 ## Repository layout
 
 ```text
-index.html        Main page, HUD controls, and metadata
+index.html        Main page, HUD controls, scene switcher, and metadata
 style.css         Responsive desktop & mobile wooden HUD styling
 js/
-  main.js         120 Hz simulation loop, 2.5D grabbing, bowling & ragdoll collisions
+  main.js         Multi-scene 120 Hz loop, 2.5D grabbing, mass-weighted actor collisions
   physics.js      Isometric projection, 3D Verlet helpers, 2-bone IK & swinging sign
-  scene.js        Storybook isometric room, windows, fireplace, sawbench, spikes & plaques
-  elf.js          Articulated 3D ragdoll elf, AI steering, dismemberment & cartoon rendering
-  blood.js        Persistent floor/wall/sign splatters, drips, 3D particles & comic popups
-  audio.js        Procedural Web Audio SFX & music-box Deck the Halls
+  blood.js        Persistent floor/wall/door/sign splatters, drips, 3D particles & comic popups
+  audio.js        Procedural Web Audio SFX & music-box Deck the Halls / Jingle Bells
   countdown.js    Local Christmas countdown + ?now= preview override
-tools/smoke.mjs   Zero-dependency headless Chrome smoke test (desktop + mobile)
+  actors/
+    ragdoll.js    Shared 3D Verlet ragdoll physics, tearing, severing & damage base class
+    elf.js        Articulated humanoid elf, AI steering, cleanup & cartoon rendering
+    reindeer.js   Quadruped ragdoll reindeer, 4-leg IK, tearable antlers & X-ray rendering
+  scenes/
+    baseScene.js      Shared isometric framing, backdrop, countdown sign & casualty plaque
+    workshopScene.js  Santa's Workshop diorama, hazards, stations & hiding spots
+    stablesScene.js   Reindeer Stables diorama (icicles, hay bays, lantern, light poles & gate)
+    registry.js       Pluggable North Pole scene catalog (?scene=stables)
+tools/smoke.mjs   Zero-dependency headless Chrome smoke test (Workshop + Stables, desktop + mobile)
 .github/workflows/site.yml  CI smoke test and GitHub Pages deployment
 ```
 
