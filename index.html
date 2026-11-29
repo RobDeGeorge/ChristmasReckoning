@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>Christmas Reckoning — Santa's Workshop Countdown</title>
+  <meta name="description" content="A cozy Christmas countdown live from Santa's Workshop. Come watch the elves prepare for Christmas Eve!">
+  <meta name="theme-color" content="#3c2114">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app" class="wholesome">
+    <canvas id="workshop" aria-label="Santa's Workshop Interactive Christmas Countdown"></canvas>
+
+    <!-- Always-available subtle storybook top-right audio controls -->
+    <div id="audio-controls" class="audio-controls" aria-label="Audio controls">
+      <button id="btn-music" class="icon-btn" type="button" title="Toggle Music Box (M)" aria-label="Toggle Christmas music box" aria-pressed="true">
+        <svg class="btn-svg" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M9 18V6l11-2v12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="6.5" cy="18" r="2.8" fill="currentColor"/>
+          <circle cx="17.5" cy="16" r="2.8" fill="currentColor"/>
+        </svg>
+      </button>
+      <button id="btn-sfx" class="icon-btn" type="button" title="Toggle Sound Effects" aria-label="Toggle sound effects" aria-pressed="true">
+        <svg class="btn-svg sfx-on" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 9.5h4l5-4.5v14l-5-4.5H4z" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+          <path d="M16.5 8.5a4.5 4.5 0 0 1 0 7M19 6a8 8 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+        </svg>
+        <svg class="btn-svg sfx-off" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 9.5h4l5-4.5v14l-5-4.5H4z" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+          <path d="M16 9l5 6M21 9l-5 6" fill="none" stroke="#c92a2a" stroke-width="2.4" stroke-linecap="round"/>
+        </svg>
+      </button>
+    </div>
+
+    <!-- Subtle wholesome idle prompt (only shown if player hasn't interacted after a few seconds) -->
+    <div id="idle-hint" class="idle-hint" aria-live="polite" hidden>
+      <span class="idle-hint-pill">Psst… try grabbing one of Santa's little helpers!</span>
+    </div>
+
+    <!-- HIDDEN UNTIL FIRST BLOOD: Reckoning HUD -->
+    <div id="reckoning-hud" class="reckoning-hud" aria-live="polite" hidden>
+      <!-- Top-Left: Score, Best, & Reckoning Rank -->
+      <div class="hud-score-card">
+        <div class="score-row">
+          <div class="score-block">
+            <span class="hud-label">NAUGHTY PTS</span>
+            <span id="hud-score" class="hud-score">0</span>
+          </div>
+          <div class="best-block">
+            <span class="hud-mini-label">BEST</span>
+            <span id="hud-best" class="hud-mini-val">0</span>
+          </div>
+          <div class="best-block">
+            <span class="hud-mini-label">ELVES</span>
+            <span id="hud-kills" class="hud-mini-val">0</span>
+          </div>
+        </div>
+        <div class="rank-row">
+          <span id="hud-rank-name" class="rank-badge">MISCHIEVOUS</span>
+          <div class="rank-bar-track" aria-hidden="true">
+            <div id="hud-rank-bar" class="rank-bar-fill"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Top-Center/Right: Live Combo Multiplier -->
+      <div id="hud-combo-wrap" class="hud-combo-wrap" hidden>
+        <div class="combo-pill">
+          <span id="hud-combo-mult" class="combo-mult">x2</span>
+          <span class="combo-word">STREAK</span>
+        </div>
+        <div class="combo-timer-track">
+          <div id="hud-combo-timer" class="combo-timer-fill"></div>
+        </div>
+        <div id="hud-best-combo" class="combo-best-note">BEST x1</div>
+      </div>
+
+      <!-- Kill Feed / Trick Callouts -->
+      <div id="kill-feed" class="kill-feed" aria-hidden="true"></div>
+    </div>
+
+    <!-- Celebratory Center-Top Toast (Rank Up / New Toy Unlocked / First Blood) -->
+    <div id="banner-toast" class="banner-toast" aria-live="assertive" hidden>
+      <div class="banner-eyebrow" id="banner-eyebrow">NAUGHTY LIST UPDATED</div>
+      <div class="banner-title" id="banner-title">FIRST BLOOD!</div>
+      <div class="banner-sub" id="banner-sub">Santa's Workshop is now your playground.</div>
+    </div>
+
+    <!-- HIDDEN UNTIL FIRST BLOOD: Bottom Chaos Toybox & Tidy-Up Dock -->
+    <div id="chaos-dock" class="chaos-dock" role="toolbar" aria-label="Workshop Chaos Toys" hidden>
+      <div class="dock-tools" id="dock-tools">
+        <!-- Populated & updated dynamically by gamification.js -->
+      </div>
+      <div class="dock-divider" aria-hidden="true"></div>
+      <div class="dock-actions">
+        <button id="btn-spikes" class="dock-btn dock-hazard locked" type="button" data-action="spikes" title="Candy-Cane Spikes (S)">
+          <span class="dock-icon" aria-hidden="true">
+            <svg viewBox="0 0 28 28"><path d="M5 24 L14 4 L23 24 Z" fill="#fff5f5" stroke="#2a1710" stroke-width="2.4" stroke-linejoin="round"/><path d="M10.5 12 L16.5 10 M8 18 L19.5 15 M6.5 22.5 L21.5 20" stroke="#e03131" stroke-width="3" stroke-linecap="round"/><path d="M5 24 L14 4 L23 24 Z" fill="none" stroke="#2a1710" stroke-width="2.4" stroke-linejoin="round"/></svg>
+          </span>
+          <span class="dock-name">Spikes</span>
+          <span class="dock-lock" id="lock-spikes">600</span>
+        </button>
+        <button id="btn-rush" class="dock-btn dock-hazard locked" type="button" data-action="rush" title="Overtime Elf Rush (R)">
+          <span class="dock-icon" aria-hidden="true">
+            <svg viewBox="0 0 28 28"><path d="M14 4 C9 4 7 8.5 7 13.5 L5 19.5 L23 19.5 L21 13.5 C21 8.5 19 4 14 4 Z" fill="#ffd43b" stroke="#2a1710" stroke-width="2.3" stroke-linejoin="round"/><circle cx="14" cy="22" r="2.6" fill="#e67700" stroke="#2a1710" stroke-width="2"/><path d="M4 9 L7 10 M24 9 L21 10" stroke="#e03131" stroke-width="2.2" stroke-linecap="round"/></svg>
+          </span>
+          <span class="dock-name">Rush!</span>
+          <span class="dock-lock" id="lock-rush">1.5k</span>
+        </button>
+        <button id="btn-tidy" class="dock-btn dock-tidy" type="button" data-action="tidy" title="Tidy Up Crime Scene (C)">
+          <span class="dock-icon" aria-hidden="true">
+            <svg viewBox="0 0 28 28"><path d="M18 4 L11 16" stroke="#8b4a25" stroke-width="3.2" stroke-linecap="round"/><path d="M7 15 L17 19 L14 25 L4 21 Z" fill="#ffd43b" stroke="#2a1710" stroke-width="2.2" stroke-linejoin="round"/><path d="M21 11 L22 14 L25 15 L22 16 L21 19 L20 16 L17 15 L20 14 Z" fill="#fff" stroke="#2a1710" stroke-width="1.3"/></svg>
+          </span>
+          <span class="dock-name">Tidy Up</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script defer src="js/audio.js"></script>
+  <script defer src="js/countdown.js"></script>
+  <script defer src="js/gore.js"></script>
+  <script defer src="js/workshop.js"></script>
+  <script defer src="js/ragdoll.js"></script>
+  <script defer src="js/toys.js"></script>
+  <script defer src="js/gamification.js"></script>
+  <script defer src="js/main.js"></script>
+</body>
+</html>

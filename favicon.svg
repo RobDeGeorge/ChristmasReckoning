@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="16" fill="#2c6e49" stroke="#2a1710" stroke-width="4"/>
+  <!-- Cute elf hat -->
+  <path d="M12 44 C18 22, 32 10, 50 16 C44 26, 46 36, 52 44 Z" fill="#c92a2a" stroke="#2a1710" stroke-width="3.5" stroke-linejoin="round"/>
+  <!-- Hat trim -->
+  <path d="M10 44 C18 39, 26 48, 32 42 C38 48, 46 39, 54 44 L52 52 L12 52 Z" fill="#fff6e5" stroke="#2a1710" stroke-width="3.5" stroke-linejoin="round"/>
+  <!-- Pompom -->
+  <circle cx="51" cy="17" r="6" fill="#ffd43b" stroke="#2a1710" stroke-width="3"/>
+</svg>
