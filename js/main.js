@@ -38,12 +38,30 @@ let viewScale = 1;
 let dpr = Math.min(window.devicePixelRatio || 1, 2);
 let hasEverGrabbed = false;
 
-const sign = new SwingingSign();
 const audio = new WorkshopAudio();
 
-// Per-scene persistent world states so switching locations preserves your chaos!
+// Off-screen scenes keep simulating, but silently: every play*() call becomes a no-op
+const NOOP = () => {};
+const silentAudio = new Proxy(audio, {
+  get(target, prop) {
+    const v = target[prop];
+    if (typeof v !== 'function') return v;
+    return typeof prop === 'string' && prop.startsWith('play') ? NOOP : v.bind(target);
+  },
+});
+
+// Per-scene persistent, continuously-simulated world states: every scene is created at boot and
+// keeps running in the background, so the chaos you start carries on while you visit another
+// location, and switching is just a pointer swap (no rebuild, no canvas resize, no hitch).
 const sceneStates = new Map();
-let activeState = null;
+let activeState = null; // the scene on screen (rendered + receives input)
+let simState = null;    // the scene currently being simulated (=== activeState outside the sim loop)
+let sfx = audio;        // audio sink for simState (real for the visible scene, silent otherwise)
+let viewportCounterOnly = false;
+let viewportHudBottomWorld = 32;
+
+const NO_GRABS = new Map();
+const idlePointer = { active: false, inRoom: false, worldX: 0, worldY: 0, floorX: 260, floorY: 260, speed: 0, lastTime: 0 };
 
 // Active pointer grabs: pointerId -> { e, i, x, y, z, tx, ty, tz, lastScrX, lastScrY, scrVx, scrVy }
 const grabs = new Map();
@@ -64,11 +82,13 @@ function getOrCreateSceneState(sceneId) {
   if (sceneStates.has(sceneId)) return sceneStates.get(sceneId);
   const spec = SCENE_CATALOG.find((s) => s.id === sceneId) || SCENE_CATALOG[0];
   const scene = spec.create();
+  const sign = new SwingingSign();
   const fx = new EffectsManager(worldW, worldH, sign.w, sign.h, scene.getEffectsConfig());
   const st = {
     id: spec.id,
     scene,
     fx,
+    sign,
     actors: [],
     scares: [],
     layout: null,
@@ -86,8 +106,8 @@ function getNextSceneSpec() {
 }
 
 function raiseThreat(seconds = 10) {
-  if (!activeState) return;
-  activeState.threat = Math.max(activeState.threat, seconds);
+  if (!simState) return;
+  simState.threat = Math.max(simState.threat, seconds);
 }
 
 function syncHudLabels() {
@@ -115,24 +135,68 @@ function syncHudLabels() {
 }
 
 function switchScene(sceneId) {
+  const next = getOrCreateSceneState(sceneId);
+  if (next === activeState) return;
   releaseAllGrabs();
   canvas.classList.remove('can-grab', 'grabbing');
 
-  activeState = getOrCreateSceneState(sceneId);
-  audio.setMusicTheme(activeState.scene.musicTheme);
-  document.title = `Christmas Reckoning · ${activeState.scene.name}`;
+  activeState = next;
+  simState = next;
+  sfx = audio;
+  ensureSceneReady(next);
+  audio.setMusicTheme(next.scene.musicTheme);
+  document.title = `Christmas Reckoning · ${next.scene.name}`;
 
-  computeViewport();
-  if (!activeState.initialized) {
-    activeState.actors = activeState.scene.spawnInitialActors(activeState.layout);
-    activeState.initialized = true;
+  // Re-project the resting pointer onto the new room's floor
+  pointerState.speed = 0;
+  if (pointerState.active && !next.layout.counterOnly) {
+    const fl = screenToIsoFloor(next.layout.iso, pointerState.worldX, pointerState.worldY, 26);
+    pointerState.floorX = fl.x;
+    pointerState.floorY = fl.y;
+    pointerState.inRoom = fl.x >= -12 && fl.x <= next.layout.iso.roomW + 12 && fl.y >= -12 && fl.y <= next.layout.iso.roomD + 12;
   }
   syncHudLabels();
 }
 
+// Lay a scene out for the current viewport and keep its actors inside the (possibly resized) room
+function layoutSceneState(st) {
+  const { scene, fx, sign, actors } = st;
+  const layout = scene.getLayout(worldW, worldH, { counterOnly: viewportCounterOnly, hudBottomWorld: viewportHudBottomWorld });
+  st.layout = layout;
+  sign.setAnchor(layout.signRestX, layout.signRestY, layout.signW, layout.signH);
+  fx.resize(worldW, worldH, layout.signW, layout.signH);
+
+  if (viewportCounterOnly) return;
+  const { roomW, roomD, roomH } = layout.iso;
+  for (const e of actors) {
+    if (!e.isOverFloor(layout.iso)) continue;
+    const safe = resolveFloorPoint(e.x, e.y, layout.walkBounds, layout.obstacles, e.species === 'reindeer' ? 20 : 12);
+    e.x = safe.x;
+    e.y = safe.y;
+    for (const pt of e.p) {
+      if (pt.impaledOn) {
+        pt.impaledOn = null;
+        pt.pin = false;
+      }
+      pt.x = clamp(pt.x, pt.r + 6, roomW - pt.r - 6);
+      pt.y = clamp(pt.y, pt.r + 6, roomD - pt.r - 6);
+      pt.z = clamp(pt.z, pt.r, roomH - pt.r);
+      pt.px = pt.x; pt.py = pt.y; pt.pz = pt.z;
+    }
+    e.hasImpaledPoint = false;
+  }
+}
+
+function ensureSceneReady(st) {
+  if (!st.layout) layoutSceneState(st);
+  if (!st.initialized) {
+    st.actors = st.scene.spawnInitialActors(st.layout);
+    st.initialized = true;
+  }
+}
+
 function computeViewport() {
   if (!activeState) return;
-  const { scene, fx, actors } = activeState;
 
   const vv = window.visualViewport;
   const vw = Math.max(1, Math.round(vv ? vv.width : window.innerWidth));
@@ -167,35 +231,19 @@ function computeViewport() {
       hudBottomWorld = 24;
     }
   }
+  viewportCounterOnly = counterOnly;
+  viewportHudBottomWorld = hudBottomWorld;
 
-  canvas.width = Math.round(vw * dpr);
-  canvas.height = Math.round(vh * dpr);
-  const layout = scene.getLayout(worldW, worldH, { counterOnly, hudBottomWorld });
-  activeState.layout = layout;
-  sign.setAnchor(layout.signRestX, layout.signRestY, layout.signW, layout.signH);
-  fx.resize(worldW, worldH, layout.signW, layout.signH);
+  // Only touch the backing store when the size really changed (resizing clears + reallocates it)
+  const cw = Math.round(vw * dpr);
+  const ch = Math.round(vh * dpr);
+  if (canvas.width !== cw) canvas.width = cw;
+  if (canvas.height !== ch) canvas.height = ch;
+
+  // Every scene (visible or not) tracks the live viewport so it is always ready to show
+  for (const st of sceneStates.values()) layoutSceneState(st);
+  warmFramesLeft = WARM_FRAMES;
   syncHudLabels();
-
-  if (!counterOnly) {
-    const { roomW, roomD, roomH } = layout.iso;
-    for (const e of actors) {
-      if (!e.isOverFloor(layout.iso)) continue;
-      const safe = resolveFloorPoint(e.x, e.y, layout.walkBounds, layout.obstacles, e.species === 'reindeer' ? 20 : 12);
-      e.x = safe.x;
-      e.y = safe.y;
-      for (const pt of e.p) {
-        if (pt.impaledOn) {
-          pt.impaledOn = null;
-          pt.pin = false;
-        }
-        pt.x = clamp(pt.x, pt.r + 6, roomW - pt.r - 6);
-        pt.y = clamp(pt.y, pt.r + 6, roomD - pt.r - 6);
-        pt.z = clamp(pt.z, pt.r, roomH - pt.r);
-        pt.px = pt.x; pt.py = pt.y; pt.pz = pt.z;
-      }
-      e.hasImpaledPoint = false;
-    }
-  }
 }
 
 function clientToWorld(clientX, clientY) {
@@ -213,10 +261,10 @@ function computeGrabTarget3D(mx, my, r) {
 }
 
 function handleWindowBreak(win, pt, actor) {
-  const { scene, layout, fx, scares } = activeState;
+  const { scene, layout, fx, scares } = simState;
   if (!scene.breakWindow || !scene.breakWindow(win.id)) return;
   const { iso } = layout;
-  audio.playGlassShatter();
+  sfx.playGlassShatter();
   fx.addShake(9);
 
   const midA = (win.a0 + win.a1) * 0.5;
@@ -232,20 +280,20 @@ function handleWindowBreak(win, pt, actor) {
   scares.push({ x: wx + (win.wall === 'left' ? 40 : 0), y: wy + (win.wall === 'right' ? 40 : 0), t: 2.6 });
   raiseThreat(9.5);
   if (actor && actor.alive) {
-    actor.playScreamSfx(audio, 1.25);
+    actor.playScreamSfx(sfx, 1.25);
   }
 }
 
 function handleActorDeath(deadActor) {
-  const { scene, layout, fx, actors, scares } = activeState;
-  scene.addCasualty(audio);
+  const { scene, layout, fx, actors, scares } = simState;
+  scene.addCasualty(sfx);
   raiseThreat(11.5);
   scares.push({ x: deadActor.p[2].x, y: deadActor.p[2].y, t: 3.2 });
   for (const other of actors) {
     if (other !== deadActor && other.alive) {
       const dist = Math.hypot(other.centerX - deadActor.centerX, other.centerY - deadActor.centerY);
       if (dist < 380) {
-        other.scare(deadActor.centerX, deadActor.centerY, layout.iso, fx, audio);
+        other.scare(deadActor.centerX, deadActor.centerY, layout.iso, fx, sfx);
       }
     }
   }
@@ -253,7 +301,7 @@ function handleActorDeath(deadActor) {
 
 // ---- 3D Mass-Weighted Actor-to-Actor Bowling & Ragdoll Collisions (120 Hz!) ----
 function collideActors() {
-  const { layout, fx, actors, scares } = activeState;
+  const { layout, fx, actors, scares } = simState;
   const { iso } = layout;
 
   for (const A of actors) {
@@ -281,10 +329,10 @@ function collideActors() {
         const massRatio = clamp(A.mass / B.mass, 0.55, 2.2);
         B.toRag(vx * 0.78 * massRatio, vy * 0.78 * massRatio, Math.max(220, vz * 0.5 + 240 * Math.sqrt(massRatio)));
         const dmg = (sp - 340) * 0.028 * massRatio;
-        B.hurt(dmg, 'head', B.p[1], vx / (sp || 1), vy / (sp || 1), 0.4, iso, fx, audio, handleActorDeath, {
+        B.hurt(dmg, 'head', B.p[1], vx / (sp || 1), vy / (sp || 1), 0.4, iso, fx, sfx, handleActorDeath, {
           popupText: A.species === 'reindeer' ? 'TRAMPLED!' : 'BONK!',
         });
-        A.hurt(dmg * 0.40 / massRatio, 'torso', A.p[2], -vx / (sp || 1), -vy / (sp || 1), 0.3, iso, fx, audio, handleActorDeath, {
+        A.hurt(dmg * 0.40 / massRatio, 'torso', A.p[2], -vx / (sp || 1), -vy / (sp || 1), 0.3, iso, fx, sfx, handleActorDeath, {
           silentSplat: true,
           noPopup: true,
         });
@@ -334,8 +382,8 @@ function collideActors() {
           if (rel > 860 && a.hit <= 0 && b.hit <= 0) {
             a.hit = b.hit = 0.2;
             const dmg = (rel - 860) * 0.024;
-            A.hurt(dmg, 'head', a, -dx / d, -dy / d, -dz / d, iso, fx, audio, handleActorDeath, { popupText: 'WHAM!' });
-            B.hurt(dmg, 'head', b, dx / d, dy / d, dz / d, iso, fx, audio, handleActorDeath, {
+            A.hurt(dmg, 'head', a, -dx / d, -dy / d, -dz / d, iso, fx, sfx, handleActorDeath, { popupText: 'WHAM!' });
+            B.hurt(dmg, 'head', b, dx / d, dy / d, dz / d, iso, fx, sfx, handleActorDeath, {
               silentSplat: true,
               noPopup: true,
             });
@@ -370,7 +418,7 @@ function nearestPoint(wx, wy, isTouch = false, excludeSet = null) {
 
 function onPointerDown(ev) {
   audio.unlock();
-  const { layout, fx, scares } = activeState;
+  const { layout, fx, scares, sign } = activeState;
   const isTouch = ev.pointerType === 'touch';
   const pos = clientToWorld(ev.clientX, ev.clientY);
 
@@ -477,6 +525,7 @@ function onPointerMove(ev) {
 
   if (ev.pointerType !== 'touch' && grabs.size === 0) {
     if (activeState.layout.counterOnly) {
+      const { sign } = activeState;
       const local = sign.worldToLocal(pos.x, pos.y);
       const onSign = Math.abs(local.x) < sign.w * 0.52 && Math.abs(local.y) < sign.h * 0.52;
       canvas.classList.toggle('can-grab', onSign);
@@ -646,8 +695,8 @@ btnSfx.addEventListener('click', () => {
 });
 
 // ---- 120 Hz Physics Substep + Frame Loop ----
-function getEnv() {
-  const { scene, layout, fx, actors, threat } = activeState;
+function getEnv(st, isActive) {
+  const { scene, layout, fx, actors, threat, sign } = st;
   return {
     scene,
     layout,
@@ -662,7 +711,7 @@ function getEnv() {
     messes: fx.messes,
     actors,
     elves: actors,
-    pointer: pointerState,
+    pointer: isActive ? pointerState : idlePointer,
     workshopThreat: threat,
     sign,
     windows: layout.windows,
@@ -673,78 +722,146 @@ function getEnv() {
   };
 }
 
-function substep(env) {
-  sign.update(SUB);
-  if (activeState.layout.counterOnly) return;
+function substep(st, env, isActive) {
+  st.sign.update(SUB);
+  if (st.layout.counterOnly) return;
 
-  const { fx, actors } = activeState;
+  const { fx, actors } = st;
 
-  for (const gr of grabs.values()) {
-    const pt = gr.e.p[gr.i];
-    if (pt.impaledOn) {
-      if (Math.hypot(gr.tx - pt.x, gr.ty - pt.y, gr.tz - pt.z) > 42) {
-        gr.e.unimpalePoint(gr.i, fx, audio);
-        pt.pin = true;
-      } else {
-        gr.x = pt.x; gr.y = pt.y; gr.z = pt.z;
-        continue;
+  if (isActive) {
+    for (const gr of grabs.values()) {
+      const pt = gr.e.p[gr.i];
+      if (pt.impaledOn) {
+        if (Math.hypot(gr.tx - pt.x, gr.ty - pt.y, gr.tz - pt.z) > 42) {
+          gr.e.unimpalePoint(gr.i, fx, sfx);
+          pt.pin = true;
+        } else {
+          gr.x = pt.x; gr.y = pt.y; gr.z = pt.z;
+          continue;
+        }
       }
+      const k = Math.min(1, SUB * 28);
+      gr.x += (gr.tx - gr.x) * k;
+      gr.y += (gr.ty - gr.y) * k;
+      gr.z += (gr.tz - gr.z) * k;
+      pt.px = pt.x; pt.py = pt.y; pt.pz = pt.z;
+      pt.x = gr.x; pt.y = gr.y; pt.z = gr.z;
     }
-    const k = Math.min(1, SUB * 28);
-    gr.x += (gr.tx - gr.x) * k;
-    gr.y += (gr.ty - gr.y) * k;
-    gr.z += (gr.tz - gr.z) * k;
-    pt.px = pt.x; pt.py = pt.y; pt.pz = pt.z;
-    pt.x = gr.x; pt.y = gr.y; pt.z = gr.z;
   }
 
   for (const e of actors) {
     if (e.state === 'rag') {
-      e.stepRag(SUB, env, fx, audio, handleActorDeath);
+      e.stepRag(SUB, env, fx, sfx, handleActorDeath);
     }
   }
 
   collideActors();
 }
 
-function render(time) {
-  const { scene, layout, fx, actors } = activeState;
-  ctx.save();
-  ctx.setTransform(dpr * viewScale, 0, 0, dpr * viewScale, 0, 0);
+// Advance one scene's whole world by dt (identical for the visible scene and background scenes,
+// except background scenes get no pointer, no grabs and a silent audio sink).
+function simulateScene(st, dt, t, steps) {
+  const isActive = st === activeState;
+  simState = st;
+  sfx = isActive ? audio : silentAudio;
+  const sceneGrabs = isActive ? grabs : NO_GRABS;
+
+  const { scene, layout, fx, scares } = st;
+  // Refresh hay bay burning flag on layout each frame so reindeer AI reacts live
+  if (layout.hayBays && scene.hayFire) {
+    for (const b of layout.hayBays) {
+      b.burning = (scene.hayFire[b.id] || 0) > 0;
+    }
+  }
+
+  const env = getEnv(st, isActive);
+  for (let i = 0; i < steps; i++) substep(st, env, isActive);
+
+  scene.update(dt, {
+    counterOnly: layout.counterOnly,
+    layout,
+    actors: st.actors,
+    fx,
+    audio: sfx,
+    scares,
+    raiseThreat,
+    onActorDeath: handleActorDeath,
+  });
+
+  if (layout.counterOnly) return;
+
+  if (sceneGrabs.size > 0) {
+    st.threat = Math.max(st.threat, 6.0);
+  } else if (st.threat > 0) {
+    st.threat = Math.max(0, st.threat - dt);
+  }
+
+  for (const e of st.actors) {
+    e.update(dt, t, env, scares, sceneGrabs, fx, sfx, handleActorDeath);
+  }
+  for (let i = scares.length - 1; i >= 0; i--) {
+    if ((scares[i].t -= dt) <= 0) scares.splice(i, 1);
+  }
+  fx.update(dt, layout.iso, st.sign, layout.door, scene.doorOpenVisual, scene.getDoorOpenAngle(), layout.windows);
+
+  // Fade excess old corpses cleanly
+  let corpseCount = 0;
+  let oldest = null;
+  let anyGone = false;
+  for (const e of st.actors) {
+    if (!e.dead || e.held !== 0) continue;
+    corpseCount++;
+    if (!oldest) oldest = e;
+  }
+  if (corpseCount > 6) oldest.deadT = Math.max(oldest.deadT, 14);
+  for (const e of st.actors) {
+    if (e.dead && e.held === 0 && e.deadT > 14) e.alpha -= dt / 1.5;
+    if (e.alpha <= 0 && e.held <= 0) anyGone = true;
+  }
+  if (anyGone) st.actors = st.actors.filter((e) => e.alpha > 0 || e.held > 0);
+
+  // Scene-managed repopulation
+  scene.autoMaintainPopulation(dt, st.actors, layout, fx, sfx, st);
+}
+
+function render(time, st = activeState, c = ctx, scale = dpr * viewScale) {
+  const { scene, layout, fx, actors, sign } = st;
+  c.save();
+  c.setTransform(scale, 0, 0, scale, 0, 0);
 
   if (layout.counterOnly) {
-    scene.renderBackdrop(ctx, layout, time);
-    scene.renderCountdownSign(ctx, sign, layout.ceilingY, fx.signCanvas, time);
-    ctx.restore();
+    scene.renderBackdrop(c, layout, time);
+    scene.renderCountdownSign(c, sign, layout.ceilingY, fx.signCanvas, time);
+    c.restore();
     return;
   }
 
   if (fx.screenShake > 0.15) {
     const sx = (Math.random() - 0.5) * fx.screenShake;
     const sy = (Math.random() - 0.5) * fx.screenShake;
-    ctx.translate(sx, sy);
+    c.translate(sx, sy);
   }
 
   // 0. Starry midnight North Pole backdrop
-  scene.renderBackdrop(ctx, layout, time);
+  scene.renderBackdrop(c, layout, time);
 
   // 0b. Behind-room void actors & behind-room particles
   const behindActors = actors
     .filter((e) => !e.inChimney && e.isBehindRoom(layout.iso))
     .sort((a, b) => a.isoDepth - b.isoDepth);
   for (const e of behindActors) {
-    e.render(ctx, layout.iso, time);
+    e.render(c, layout.iso, time);
   }
-  fx.renderParticles(ctx, layout.iso, 'behind');
+  fx.renderParticles(c, layout.iso, 'behind');
 
   // 1. Isometric room shell
-  scene.renderRoomShell(ctx, layout, time, true);
+  scene.renderRoomShell(c, layout, time, true);
 
   // 2. Persistent cartoon blood splatters, puddles, drag smears & scorch marks
-  fx.renderRoomSplatters(ctx, layout.iso, layout.windows);
+  fx.renderRoomSplatters(c, layout.iso, layout.windows);
 
   // 2b. Swinging door / barn gate leaf with sticky 3D-projected blood splatters
-  scene.renderDoorLeaf(ctx, layout, fx.doorCanvas);
+  scene.renderDoorLeaf(c, layout, fx.doorCanvas);
 
   // 3. Exact 3D AABB topological painter's sort for furniture/hazards + foreground actors
   const drawList = scene.getDepthRenderables(layout, time);
@@ -755,34 +872,67 @@ function render(time) {
       x0: b.x0, x1: b.x1,
       y0: b.y0, y1: b.y1,
       z0: b.z0, z1: b.z1,
-      draw: (c) => e.render(c, layout.iso, time),
+      draw: (cc) => e.render(cc, layout.iso, time),
     });
   }
   const sortedDrawList = sortIsoRenderables(drawList, layout.iso);
   for (const item of sortedDrawList) {
-    item.draw(ctx);
+    item.draw(c);
   }
 
   // 4. Centerpiece swinging countdown sign
-  scene.renderCountdownSign(ctx, sign, layout.ceilingY, fx.signCanvas, time);
+  scene.renderCountdownSign(c, sign, layout.ceilingY, fx.signCanvas, time);
 
   // 5. Dynamic 3D particles & comic popups/speech bubbles
-  fx.renderParticles(ctx, layout.iso, 'front');
-  fx.renderPopups(ctx);
+  fx.renderParticles(c, layout.iso, 'front');
+  fx.renderPopups(c);
 
   // 6. Hidden-until-first-kill swinging incident counter plaque
-  scene.renderCasualtyPlaque(ctx, layout);
+  scene.renderCasualtyPlaque(c, layout);
 
-  ctx.restore();
+  c.restore();
+}
+
+// ---- Off-screen warm-up ----
+// A scene that has never been drawn pays one-off costs on its first frame (JIT of its draw code,
+// texture patterns, glyphs). Draw the hidden scenes into a small scratch canvas for a few frames
+// after boot / resize so the first real frame after a switch is as cheap as any other.
+const WARM_FRAMES = 12;
+const WARM_EVERY = 6;
+let warmFramesLeft = WARM_FRAMES;
+let warmTick = 0;
+const warmCanvas = document.createElement('canvas');
+warmCanvas.width = 320;
+warmCanvas.height = 180;
+const warmCtx = warmCanvas.getContext('2d');
+
+function warmHiddenScenes(t) {
+  if (warmFramesLeft <= 0 || (++warmTick % WARM_EVERY) !== 0) return;
+  warmFramesLeft--;
+  const scale = Math.min(warmCanvas.width / worldW, warmCanvas.height / worldH);
+  for (const st of sceneStates.values()) {
+    if (st !== activeState) render(t, st, warmCtx, scale);
+  }
 }
 
 // ---- Boot ----
-switchScene(getInitialSceneId());
+for (const spec of SCENE_CATALOG) getOrCreateSceneState(spec.id);
+activeState = simState = getOrCreateSceneState(getInitialSceneId());
+computeViewport();
+for (const st of sceneStates.values()) ensureSceneReady(st);
+audio.setMusicTheme(activeState.scene.musicTheme);
+document.title = `Christmas Reckoning · ${activeState.scene.name}`;
+syncHudLabels();
+
 window.addEventListener('resize', computeViewport);
 window.addEventListener('orientationchange', () => setTimeout(computeViewport, 120));
 if (window.visualViewport) {
   window.visualViewport.addEventListener('resize', computeViewport);
 }
+
+// Build the suspended audio graph now, while the page is still loading, so neither the first
+// grab nor the first scene switch has to pay for it mid-play.
+audio.prewarm();
 
 let lastMs = performance.now();
 let acc = 0;
@@ -792,65 +942,22 @@ function frame(ms) {
   const dt = Math.min(0.05, Math.max(0, (ms - lastMs) * 0.001));
   lastMs = ms;
 
-  const { scene, layout, fx, scares } = activeState;
-  // Refresh hay bay burning flag on layout each frame so reindeer AI reacts live
-  if (layout.hayBays && scene.hayFire) {
-    for (const b of layout.hayBays) {
-      b.burning = (scene.hayFire[b.id] || 0) > 0;
-    }
-  }
-
-  const env = getEnv();
   acc += dt;
+  let steps = 0;
   while (acc >= SUB) {
-    substep(env);
+    steps++;
     acc -= SUB;
   }
 
-  scene.update(dt, {
-    counterOnly: layout.counterOnly,
-    layout,
-    actors: activeState.actors,
-    fx,
-    audio,
-    scares,
-    raiseThreat,
-    onActorDeath: handleActorDeath,
-  });
+  pointerState.speed *= Math.pow(0.015, dt);
 
-  if (!layout.counterOnly) {
-    if (grabs.size > 0) {
-      activeState.threat = Math.max(activeState.threat, 6.0);
-    } else if (activeState.threat > 0) {
-      activeState.threat = Math.max(0, activeState.threat - dt);
-    }
-    pointerState.speed *= Math.pow(0.015, dt);
-
-    for (const e of activeState.actors) {
-      e.update(dt, t, env, scares, grabs, fx, audio, handleActorDeath);
-    }
-    for (let i = scares.length - 1; i >= 0; i--) {
-      if ((scares[i].t -= dt) <= 0) scares.splice(i, 1);
-    }
-    fx.update(dt, layout.iso, sign, layout.door, scene.doorOpenVisual, scene.getDoorOpenAngle(), layout.windows);
-
-    // Fade excess old corpses cleanly
-    const corpses = activeState.actors.filter((e) => e.dead && e.held === 0);
-    if (corpses.length > 6) {
-      corpses[0].deadT = Math.max(corpses[0].deadT, 14);
-    }
-    for (const e of corpses) {
-      if (e.deadT > 14) {
-        e.alpha -= dt / 1.5;
-      }
-    }
-    activeState.actors = activeState.actors.filter((e) => e.alpha > 0 || e.held > 0);
-
-    // Scene-managed repopulation
-    scene.autoMaintainPopulation(dt, activeState.actors, layout, fx, audio, activeState);
-  }
+  // Every scene keeps living, on screen or not
+  for (const st of sceneStates.values()) simulateScene(st, dt, t, steps);
+  simState = activeState;
+  sfx = audio;
 
   render(t);
+  warmHiddenScenes(t);
   requestAnimationFrame(frame);
 }
 
@@ -860,8 +967,19 @@ requestAnimationFrame(frame);
 window.__WORKSHOP__ = {
   setScene: (id) => switchScene(id),
   getScenes: () => SCENE_CATALOG.map((s) => ({ id: s.id, name: s.name })),
+  // Lightweight per-scene summary (including scenes simulating off-screen)
+  getSceneSummaries: () => Array.from(sceneStates.values()).map((st) => ({
+    id: st.id,
+    active: st === activeState,
+    actorCount: st.actors.length,
+    aliveCount: st.actors.filter((e) => e.alive).length,
+    casualties: st.scene.casualties,
+    particleCount: st.fx.particles.length,
+    threat: Number(st.threat.toFixed(2)),
+    positions: st.actors.map((e) => [Math.round(e.p[2].x), Math.round(e.p[2].y), Math.round(e.p[2].z)]),
+  })),
   getState: () => {
-    const { id, scene, layout, fx, actors, threat } = activeState;
+    const { id, scene, layout, fx, actors, threat, sign } = activeState;
     const mappedActors = actors.map((e) => {
       const hs = isoToScreen(layout.iso, e.head.x, e.head.y, e.head.z);
       const cs = isoToScreen(layout.iso, e.centerX, e.centerY, e.centerZ);

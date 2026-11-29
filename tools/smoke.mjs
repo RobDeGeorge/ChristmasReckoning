@@ -416,6 +416,28 @@ try {
   assert(stGate.doorOpen > 0.1 || stGate.reindeerCount > prevReindeer, 'expected barn gate to swing open and spawn a reindeer');
   await shot('stables-action');
 
+  // 1c. Scenes persist AND keep simulating off-screen: leave the Stables mid-chaos, visit the Workshop,
+  // and the Stables must keep moving with its casualties intact (and vice versa).
+  const sumBefore = (await evalJS('window.__WORKSHOP__.getSceneSummaries()')).find((x) => x.id === 'stables');
+  assert(sumBefore.active, 'expected Stables to be the active scene before switching away');
+  await evalJS('document.getElementById("btn-scene").click()');
+  await sleep(700);
+  const awayState = await evalJS('window.__WORKSHOP__.getState()');
+  assert(awayState.sceneId === 'workshop', `expected to be back in the workshop, got ${awayState.sceneId}`);
+  assert(awayState.casualties > 0, 'expected Workshop casualties to persist while visiting the Stables');
+  const sumAway = (await evalJS('window.__WORKSHOP__.getSceneSummaries()')).find((x) => x.id === 'stables');
+  assert(!sumAway.active, 'expected Stables to be simulating in the background');
+  assert(sumAway.casualties >= sumBefore.casualties && sumAway.casualties > 0, 'expected Stables casualties to persist off-screen');
+  assert(
+    JSON.stringify(sumAway.positions) !== JSON.stringify(sumBefore.positions),
+    'expected off-screen Stables actors to keep moving while visiting the Workshop'
+  );
+  await evalJS('document.getElementById("btn-scene").click()');
+  await sleep(250);
+  const backState = await evalJS('window.__WORKSHOP__.getState()');
+  assert(backState.sceneId === 'stables' && backState.casualties >= sumAway.casualties, 'expected to return to the same persistent Stables');
+  await shot('stables-return');
+
   // 2. Portrait Mobile (390x844) with touch emulation — Workshop & Stables!
   await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   await cdp('Emulation.setDeviceMetricsOverride', {

@@ -21,12 +21,24 @@ export class WorkshopAudio {
     this.lastSplashTime = 0;
   }
 
-  unlock() {
-    if (!this.ctx) {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
+  // Build the (suspended) audio graph ahead of the first tap so that first interaction —
+  // grabbing an elf or switching scenes — doesn't pay the AudioContext start-up cost.
+  prewarm() {
+    if (this.ctx) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    try {
       this.ctx = new AC();
       this._createNoiseBuffer();
+    } catch {
+      this.ctx = null;
+    }
+  }
+
+  unlock() {
+    if (!this.ctx) {
+      this.prewarm();
+      if (!this.ctx) return;
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
