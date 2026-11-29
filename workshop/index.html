@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>Christmas Reckoning · Santa's Workshop</title>
+  <meta name="description" content="Counting down to Christmas inside Santa's workshop. Please do not disturb the elves.">
+  <meta name="theme-color" content="#3a1f16">
+  <link rel="icon" href="../web/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Patrick+Hand&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="workshop" aria-label="Santa's Workshop interactive Christmas countdown"></canvas>
+
+  <div id="hud" class="hud" role="toolbar" aria-label="Workshop controls">
+    <button id="btn-spawn" class="wood-btn" type="button" title="Ring bell for another elf">
+      <svg class="btn-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a2 2 0 0 0-2 2v.4A6 6 0 0 0 6 11v4l-2 2.5h16L18 15v-4a6 6 0 0 0-4-5.6V5a2 2 0 0 0-2-2Zm0 18a2.5 2.5 0 0 0 2.4-1.8H9.6A2.5 2.5 0 0 0 12 21Z" fill="#f4c542" stroke="#2a1710" stroke-width="2" stroke-linejoin="round"/></svg>
+      <span class="btn-label">More Elves</span>
+    </button>
+    <button id="btn-music" class="wood-btn" type="button" title="Toggle cozy workshop tune" aria-pressed="false">
+      <svg class="btn-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l11-2v12" fill="none" stroke="#2a1710" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6.5" cy="18" r="2.8" fill="#d9382e" stroke="#2a1710" stroke-width="2"/><circle cx="17.5" cy="16" r="2.8" fill="#3c9a4c" stroke="#2a1710" stroke-width="2"/></svg>
+      <span class="btn-label">Tune: Off</span>
+    </button>
+    <button id="btn-sfx" class="wood-btn active" type="button" title="Toggle sound effects" aria-pressed="true">
+      <svg id="icon-sfx" class="btn-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h4.5L14 5v14l-5.5-4.5H4Z" fill="#fff5e1" stroke="#2a1710" stroke-width="2.2" stroke-linejoin="round"/><path id="icon-sfx-waves" d="M17.5 8.5a5 5 0 0 1 0 7M20 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="#2a1710" stroke-width="2.2" stroke-linecap="round"/><path id="icon-sfx-mute" d="M17 9l5 6M22 9l-5 6" fill="none" stroke="#d9382e" stroke-width="2.5" stroke-linecap="round" style="display:none"/></svg>
+      <span class="btn-label">SFX: On</span>
+    </button>
+    <button id="btn-clean" class="wood-btn" type="button" title="Mop up the workshop">
+      <svg class="btn-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3l6 6-2 2-6-6Z" fill="#b9763c" stroke="#2a1710" stroke-width="2" stroke-linejoin="round"/><path d="M13 11L4 20l4 1 7-7" fill="none" stroke="#2a1710" stroke-width="2.4" stroke-linecap="round"/><path d="M3 16c2-2 5-1 7 1s3 5 1 7l-6-1-3-3Z" fill="#f4c542" stroke="#2a1710" stroke-width="2" stroke-linejoin="round"/></svg>
+      <span class="btn-label">Tidy Up</span>
+    </button>
+  </div>
+
+  <div id="hint" class="hint" aria-hidden="true">
+    psst… you can pick up the elves
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
