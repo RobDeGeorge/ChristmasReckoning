@@ -2178,11 +2178,17 @@ export class Elf {
       threats.push({ x: gr.x, y: gr.y, r: 260, avoidR: 190, kind: 'grab' });
     }
 
+    const panicActive =
+      workshopThreat > 0.25 ||
+      grabs.size > 0 ||
+      this.fear > 0 ||
+      this.state === 'panic' ||
+      this.state === 'hide';
     const pointerMenacing = Boolean(
       pointer &&
       pointer.active &&
       pointer.inRoom &&
-      (workshopThreat > 0.25 || grabs.size > 0 || pointer.speed > 760)
+      panicActive
     );
     if (pointerMenacing) {
       threats.push({ x: pointer.floorX, y: pointer.floorY, r: 145, avoidR: 155, kind: 'cursor' });
