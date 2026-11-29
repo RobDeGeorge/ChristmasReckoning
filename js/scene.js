@@ -33,6 +33,7 @@ export class WorkshopScene {
 
     this.sawAngle = 0;
     this.doorOpen = 0;
+    this.doorHold = 0;
 
     // Hidden-until-first-kill swinging incident counter plaque
     this.casualties = 0;
@@ -44,8 +45,17 @@ export class WorkshopScene {
     this.paperPattern = null;
   }
 
+  get doorOpenVisual() {
+    const t = this.doorOpen;
+    return t * t * (3 - 2 * t);
+  }
+
+  getDoorOpenAngle() {
+    return this.doorOpenVisual * 1.15;
+  }
+
   triggerDoor() {
-    this.doorOpen = 1.0;
+    this.doorHold = 0.30;
   }
 
   addCasualty(audio) {
@@ -65,8 +75,10 @@ export class WorkshopScene {
     this.plaqueTiltVel = 0;
   }
 
-  getLayout(worldW, worldH) {
+  getLayout(worldW, worldH, opts = {}) {
     const cx = worldW * 0.5;
+    const counterOnly = Boolean(opts.counterOnly);
+    const hudBottomWorld = opts.hudBottomWorld ?? 32;
     const isCompact = worldW < 820;
 
     // Isometric room dimensions (in true 3D room units!)
@@ -74,31 +86,56 @@ export class WorkshopScene {
     const roomD = 520;
     const wallH = 212;
     const roomH = 420;
+    const slabD = 22;
 
     let isoX, isoY, originY, signRestY, signW, signH;
-    if (isCompact) {
-      // Portrait phone: center the isometric diorama & swinging sign cleanly with balanced framing
-      isoX = (worldW - 44) / (roomW + roomD);
-      isoY = isoX * 0.62;
-      const floorSpanY = (roomW + roomD) * isoY;
-      const availTop = 210;
-      const availBot = worldH - 126;
-      const dioramaH = wallH + floorSpanY;
-      const extraSpace = Math.max(0, (availBot - availTop) - dioramaH);
-      originY = availTop + wallH + extraSpace * 0.45;
-      signW = 432;
-      signH = 144;
-      signRestY = Math.max(110, (originY - wallH) * 0.56);
-    } else {
-      // Desktop & landscape: spacious isometric workshop diamond with clear air below the swinging sign!
-      isoX = Math.min(0.92, (worldW - 140) / (roomW + roomD));
-      isoY = Math.min(0.41, (worldH - 275) / (roomW + roomD));
-      const floorSpanY = (roomW + roomD) * isoY;
-      const floorBottomY = worldH - 54;
-      originY = floorBottomY - floorSpanY;
+    if (counterOnly) {
+      // Counter-priority mini layout: maximize the swinging countdown sign cleanly in the center!
       signW = 436;
       signH = 144;
-      signRestY = 88;
+      signRestY = worldH * 0.53;
+      isoX = 0.6;
+      isoY = 0.36;
+      originY = worldH * 0.5;
+    } else if (worldH >= 800) {
+      // Tall portrait layout (phones / narrow vertical windows): stack sign cleanly above diorama!
+      const sidePad = Math.max(20, Math.min(64, (worldW - 560) * 0.08 + 20));
+      isoX = Math.min(0.92, (worldW - sidePad * 2) / (roomW + roomD + 28));
+      const baseIsoY = Math.min(0.41, isoX * 0.62);
+
+      signW = worldW < 620 ? 432 : 436;
+      signH = 144;
+
+      const availTop = 184;
+      const availBot = worldH - Math.max(92, hudBottomWorld + 14) - slabD;
+      const maxRoomH = Math.max(360, availBot - availTop);
+      isoY = Math.min(baseIsoY, Math.max(0.26, (maxRoomH - wallH) / (roomW + roomD)));
+      const floorSpanY = (roomW + roomD) * isoY;
+      const dioramaH = wallH + floorSpanY;
+      const extraSpace = Math.max(0, (availBot - availTop) - dioramaH);
+      originY = availTop + wallH + extraSpace * 0.44;
+      signRestY = Math.max(88, Math.min(182, (originY - wallH) * 0.52));
+    } else {
+      // Desktop, tablet, landscape mobile & compressed square windows:
+      // Smooth continuous scaling with zero clipping and balanced framing!
+      const sidePad = Math.max(20, Math.min(64, (worldW - 560) * 0.08 + 20));
+      isoX = Math.min(0.92, (worldW - sidePad * 2) / (roomW + roomD + 28));
+
+      signW = worldW < 620 ? 432 : 436;
+      signH = 144;
+      signRestY = worldW < 820 ? 82 : 88;
+      const signBottom = signRestY + signH * 0.5;
+
+      const t = Math.max(0, Math.min(1, (worldW - 560) / 540));
+      const desiredRatio = 0.58 - t * 0.134; // ~0.58 narrow -> 0.446 desktop
+      const desiredIsoY = Math.min(0.41, isoX * desiredRatio);
+
+      const floorBottomY = worldH - Math.max(54, hudBottomWorld + slabD + 6);
+      const maxIsoYForSign = (floorBottomY - signBottom - 120) / (roomW + roomD - 116);
+      isoY = Math.max(0.26, Math.min(desiredIsoY, maxIsoYForSign));
+
+      const floorSpanY = (roomW + roomD) * isoY;
+      originY = floorBottomY - floorSpanY;
     }
 
     const iso = {
@@ -184,6 +221,7 @@ export class WorkshopScene {
 
     return {
       isCompact,
+      counterOnly,
       worldW,
       worldH,
       cx,
@@ -206,8 +244,11 @@ export class WorkshopScene {
 
   update(dt) {
     this.sawAngle += dt * 21;
-    if (this.doorOpen > 0) {
-      this.doorOpen = Math.max(0, this.doorOpen - dt * 1.4);
+    if (this.doorHold > 0) {
+      this.doorHold = Math.max(0, this.doorHold - dt);
+      this.doorOpen = Math.min(1, this.doorOpen + dt * 4.8);
+    } else if (this.doorOpen > 0) {
+      this.doorOpen = Math.max(0, this.doorOpen - dt * 1.25);
     }
 
     for (const s of this.snowflakes) {
@@ -282,17 +323,20 @@ export class WorkshopScene {
     ], colors.top, INK, lw);
   }
 
-  // Layer 1: Starry backdrop + Isometric cutaway room shell, floor, rug, back walls, windows, door, fairy lights
-  renderRoomShell(ctx, layout, time) {
-    const { worldW, worldH, iso, fireplace, door, workbench } = layout;
-    const { roomW, roomD, wallH } = iso;
+  // Cozy snowy midnight North Pole diorama backdrop (shared by full workshop & counter-priority mode)
+  renderBackdrop(ctx, layout, time) {
+    const { worldW, worldH, iso, counterOnly } = layout;
+    const { roomW, roomD } = iso;
 
-    // 1. Cozy snowy midnight North Pole diorama backdrop
+    const glowX = counterOnly ? worldW * 0.5 : iso.originX;
+    const glowY = counterOnly
+      ? worldH * 0.5
+      : iso.originY + (roomW + roomD) * iso.isoY * 0.45;
     const bgGrad = ctx.createRadialGradient(
-      iso.originX,
-      iso.originY + (roomW + roomD) * iso.isoY * 0.45,
-      80,
-      iso.originX,
+      glowX,
+      glowY,
+      counterOnly ? 40 : 80,
+      glowX,
       worldH * 0.5,
       Math.max(worldW, worldH) * 0.78
     );
@@ -312,6 +356,15 @@ export class WorkshopScene {
       ctx.fill();
     }
     ctx.globalAlpha = 1;
+  }
+
+  // Layer 1: Starry backdrop + Isometric cutaway room shell, floor, rug, back walls, windows, doorframe, fairy lights
+  renderRoomShell(ctx, layout, time) {
+    const { worldW, worldH, iso, fireplace, door, workbench } = layout;
+    const { roomW, roomD, wallH } = iso;
+
+    // 1. Cozy snowy midnight North Pole diorama backdrop
+    this.renderBackdrop(ctx, layout, time);
 
     // Soft floating drop shadow under the isometric diorama slab
     ctx.save();
@@ -467,8 +520,8 @@ export class WorkshopScene {
     this._drawIsoWindow(ctx, iso, 'right', 250, 355, 96, 186, time, false);
     // Wall Toy Shelf above workbench right side
     this._drawIsoWallShelf(ctx, iso, workbench.x0 + 102, workbench.x1 - 12, 134);
-    // North Pole Arched "ELVES" Chute Door on Back-Right wall
-    this._drawIsoElfDoor(ctx, iso, door);
+    // North Pole Arched "ELVES" Chute Door frame & dark opening on Back-Right wall
+    this._drawIsoElfDoorFrame(ctx, iso, door);
     // Twinkling Fairy Lights along top of both back walls
     this._drawIsoFairyLights(ctx, iso, time);
 
@@ -617,53 +670,28 @@ export class WorkshopScene {
     ctx.restore();
   }
 
-  _drawIsoElfDoor(ctx, iso, door) {
+  _doorArchPts(door, yDepth = 0) {
     const { x0, x1, h } = door;
-    const midX = (x0 + x1) * 0.5;
     const w = x1 - x0;
     const archStartZ = h - w * 0.48;
+    const pts = [[x0, yDepth, 0], [x0, yDepth, archStartZ]];
+    const steps = 8;
+    for (let i = 1; i < steps; i++) {
+      const a = Math.PI * (1 - i / steps);
+      const rx = x0 + w * (0.5 + 0.5 * Math.cos(a));
+      const rz = archStartZ + (h - archStartZ) * Math.sin(a);
+      pts.push([rx, yDepth, rz]);
+    }
+    pts.push([x1, yDepth, archStartZ], [x1, yDepth, 0]);
+    return pts;
+  }
 
-    // Build arched door polygon on Back-Right wall (y = 0)
-    const archPts = (xA, xB, yDepth = 0) => {
-      const pts = [[xA, yDepth, 0], [xA, yDepth, archStartZ]];
-      const steps = 8;
-      for (let i = 1; i < steps; i++) {
-        const a = Math.PI * (1 - i / steps);
-        const rx = xA + (xB - xA) * (0.5 + 0.5 * Math.cos(a));
-        const rz = archStartZ + (h - archStartZ) * Math.sin(a);
-        pts.push([rx, yDepth, rz]);
-      }
-      pts.push([xB, yDepth, archStartZ], [xB, yDepth, 0]);
-      return pts;
-    };
+  _drawIsoElfDoorFrame(ctx, iso, door) {
+    const { x0, x1, h } = door;
+    const midX = (x0 + x1) * 0.5;
 
     // Dark interior behind door
-    this._poly(ctx, iso, archPts(x0, x1, 0), '#24140e', INK, 2.8);
-
-    // Swinging green door leaf
-    const openAngle = this.doorOpen * 1.15;
-    const leafX1 = x0 + w * Math.cos(openAngle);
-    const leafY1 = w * Math.sin(openAngle);
-    const leafPts = [[x0, 0, 0], [x0, 0, archStartZ]];
-    for (let i = 1; i < 8; i++) {
-      const t = i / 8;
-      const a = Math.PI * (1 - t);
-      const frac = 0.5 + 0.5 * Math.cos(a);
-      leafPts.push([
-        x0 + (leafX1 - x0) * frac,
-        leafY1 * frac,
-        archStartZ + (h - archStartZ) * Math.sin(a),
-      ]);
-    }
-    leafPts.push([leafX1, leafY1, archStartZ], [leafX1, leafY1, 0]);
-    this._poly(ctx, iso, leafPts, '#3c8c4a', INK, 2.8);
-
-    // Brass doorknob
-    const knob = isoToScreen(iso, x0 + (leafX1 - x0) * 0.78, leafY1 * 0.78 + 2, 42);
-    ctx.fillStyle = '#f4c542';
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(knob.sx, knob.sy, 4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    this._poly(ctx, iso, this._doorArchPts(door, 0), '#24140e', INK, 2.8);
 
     // Little "ELVES" plaque above door
     const pl = isoToScreen(iso, midX, 0, h + 16);
@@ -680,6 +708,101 @@ export class WorkshopScene {
     ctx.textBaseline = 'middle';
     ctx.fillText('ELVES', 0, 0);
     ctx.restore();
+  }
+
+  // Drawn AFTER room wall/floor splatters so wall blood stays behind the swinging door
+  // and blood stuck to the door leaf swings cleanly in 3D isometric perspective!
+  renderElfDoorLeaf(ctx, layout, doorBloodCanvas = null) {
+    const { iso, door } = layout;
+    const { x0, x1, h } = door;
+    const w = x1 - x0;
+    const archStartZ = h - w * 0.48;
+
+    const openAngle = this.getDoorOpenAngle();
+    const cosA = Math.cos(openAngle);
+    const sinA = Math.sin(openAngle);
+    const facing = cosA - sinA; // > 0: workshop front face visible; < 0: hallway back face visible
+
+    const leafX1 = x0 + w * cosA;
+    const leafY1 = w * sinA;
+    const leafPts = [[x0, 0, 0], [x0, 0, archStartZ]];
+    for (let i = 1; i < 8; i++) {
+      const a = Math.PI * (1 - i / 8);
+      const frac = 0.5 + 0.5 * Math.cos(a);
+      leafPts.push([
+        x0 + (leafX1 - x0) * frac,
+        leafY1 * frac,
+        archStartZ + (h - archStartZ) * Math.sin(a),
+      ]);
+    }
+    leafPts.push([leafX1, leafY1, archStartZ], [leafX1, leafY1, 0]);
+
+    // Subtle 3D wooden edge thickness on the latch side when swung open (keeps door solid through 45°!)
+    if (openAngle > 0.04) {
+      const thick = 5;
+      const bx1 = leafX1 + sinA * thick;
+      const by1 = leafY1 - cosA * thick;
+      this._poly(ctx, iso, [
+        [leafX1, leafY1, 0],
+        [bx1, by1, 0],
+        [bx1, by1, archStartZ],
+        [leafX1, leafY1, archStartZ],
+      ], '#24592d', INK, 2.2);
+    }
+
+    if (facing > 0.02) {
+      // Front face (workshop-facing side with sticky blood splatters!)
+      this._poly(ctx, iso, leafPts, '#3c8c4a', null, 0);
+
+      if (doorBloodCanvas) {
+        ctx.save();
+        ctx.beginPath();
+        for (let i = 0; i < leafPts.length; i++) {
+          const p = isoToScreen(iso, leafPts[i][0], leafPts[i][1], leafPts[i][2]);
+          if (i === 0) ctx.moveTo(p.sx, p.sy);
+          else ctx.lineTo(p.sx, p.sy);
+        }
+        ctx.closePath();
+        ctx.clip();
+
+        const origin = isoToScreen(iso, x0, 0, h);
+        const a = (cosA - sinA) * iso.isoX;
+        const b = (cosA + sinA) * iso.isoY;
+        ctx.transform(a, b, 0, 1, origin.sx, origin.sy);
+        ctx.drawImage(doorBloodCanvas, 0, 0, w, h);
+        ctx.restore();
+      }
+
+      // Crisp storybook ink border on top of clipped blood
+      this._poly(ctx, iso, leafPts, null, INK, 2.8);
+
+      // Front brass doorknob
+      const knob = isoToScreen(iso, x0 + (leafX1 - x0) * 0.78, leafY1 * 0.78 + 2, 42);
+      ctx.save();
+      ctx.fillStyle = '#f4c542';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(knob.sx, knob.sy, Math.max(2, 4 * Math.min(1, facing + 0.2)), 4, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    } else if (facing < -0.02) {
+      // Back face (hallway-facing side revealed once door swings open past 45°)
+      this._poly(ctx, iso, leafPts, '#2e7039', INK, 2.8);
+
+      // Subtle shaded back brass doorknob
+      const knob = isoToScreen(iso, x0 + (leafX1 - x0) * 0.78, leafY1 * 0.78 - 2, 42);
+      ctx.save();
+      ctx.fillStyle = '#cfa336';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(knob.sx, knob.sy, Math.max(2, 3.6 * Math.min(1, -facing + 0.2)), 3.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   _drawIsoFairyLights(ctx, iso, time) {
@@ -1330,18 +1453,31 @@ export class WorkshopScene {
   }
 
   // Layer 3: Hidden-until-first-kill swinging wooden casualty plaque
-  renderCasualtyPlaque(ctx, isCompact = false) {
+  renderCasualtyPlaque(ctx, layout) {
     if (this.casualties <= 0 && this.plaqueDrop <= 0.01) return;
 
-    const px = isCompact ? 96 : 118;
-    const py = 16 + this.plaqueDrop * 24 - (1 - this.plaqueDrop) * 110;
-    const w = isCompact ? 162 : 186;
-    const h = 54;
+    const isCompact = typeof layout === 'boolean' ? layout : Boolean(layout?.isCompact);
+    const signLeft = layout && typeof layout === 'object'
+      ? layout.signRestX - layout.signW * 0.5
+      : (isCompact ? 64 : 422);
+    const signBottom = layout && typeof layout === 'object'
+      ? layout.signRestY + layout.signH * 0.5
+      : 160;
+
+    // If there's room to the left of the countdown sign, hang at top-left;
+    // otherwise tuck cleanly beneath the sign's bottom-left so it NEVER covers the countdown!
+    const sideFits = signLeft >= 196;
+    const w = sideFits ? 186 : 154;
+    const h = sideFits ? 54 : 48;
+    const px = sideFits ? Math.min(118, signLeft * 0.5) : Math.max(w * 0.5 + 14, signLeft + w * 0.5);
+    const anchorTopY = sideFits ? -4 : signBottom - 2;
+    const targetPy = sideFits ? 40 : signBottom + 12;
+    const py = targetPy - (1 - this.plaqueDrop) * 90;
 
     ctx.save();
     ctx.strokeStyle = INK;
     ctx.lineWidth = 2.6;
-    ctx.beginPath(); ctx.moveTo(px, -4); ctx.lineTo(px, py); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(px, anchorTopY); ctx.lineTo(px, py); ctx.stroke();
 
     ctx.translate(px, py);
     ctx.rotate(this.plaqueTilt);
@@ -1352,29 +1488,30 @@ export class WorkshopScene {
     ctx.beginPath(); ctx.roundRect(-w * 0.5, 0, w, h, 14); ctx.fill(); ctx.stroke();
 
     ctx.fillStyle = '#d9382e';
-    ctx.beginPath(); ctx.roundRect(-w * 0.5 + 1.5, 1.5, w - 3, 20, [12, 12, 0, 0]); ctx.fill();
+    ctx.beginPath(); ctx.roundRect(-w * 0.5 + 1.5, 1.5, w - 3, sideFits ? 20 : 18, [12, 12, 0, 0]); ctx.fill();
 
     ctx.fillStyle = '#fffdf8';
-    ctx.font = '700 11px Fredoka, sans-serif';
+    ctx.font = sideFits ? '700 11px Fredoka, sans-serif' : '700 9.8px Fredoka, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('WORKSHOP INCIDENTS', 0, 12);
+    ctx.fillText('WORKSHOP INCIDENTS', 0, sideFits ? 12 : 10.5);
 
+    const rowY = sideFits ? 38 : 34;
     ctx.fillStyle = '#ffd6b5';
     ctx.strokeStyle = INK;
     ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(-28, 38, 10, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(-28, rowY, sideFits ? 10 : 8.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     ctx.beginPath();
-    ctx.moveTo(-33, 35); ctx.lineTo(-29, 39);
-    ctx.moveTo(-29, 35); ctx.lineTo(-33, 39);
-    ctx.moveTo(-27, 35); ctx.lineTo(-23, 39);
-    ctx.moveTo(-23, 35); ctx.lineTo(-27, 39);
+    ctx.moveTo(-33, rowY - 3); ctx.lineTo(-29, rowY + 1);
+    ctx.moveTo(-29, rowY - 3); ctx.lineTo(-33, rowY + 1);
+    ctx.moveTo(-27, rowY - 3); ctx.lineTo(-23, rowY + 1);
+    ctx.moveTo(-23, rowY - 3); ctx.lineTo(-27, rowY + 1);
     ctx.stroke();
 
     ctx.fillStyle = '#b91515';
-    ctx.font = '700 26px Fredoka, Comic Sans MS, sans-serif';
+    ctx.font = sideFits ? '700 26px Fredoka, Comic Sans MS, sans-serif' : '700 22px Fredoka, Comic Sans MS, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(`× ${this.casualties}`, -10, 40);
+    ctx.fillText(`× ${this.casualties}`, -10, rowY + 2);
 
     ctx.restore();
   }

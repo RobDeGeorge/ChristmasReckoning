@@ -526,7 +526,7 @@ export class Elf {
     fx.burstBlood3D(pt.x, pt.y, pt.z, 14, 0, 0, 120, 210, 0.9);
   }
 
-  _impact(ptIndex, speed, nx, ny, nz, surface, iso, fx, audio, onDeath, hitSign = null) {
+  _impact(ptIndex, speed, nx, ny, nz, surface, iso, fx, audio, onDeath, hitSign = null, door = null, doorOpen = 0) {
     const pt = this.p[ptIndex];
     const minSpeed = hitSign ? 420 : 520;
     if (speed < minSpeed || pt.hit > 0) return;
@@ -550,7 +550,7 @@ export class Elf {
       if (surface === 'wallLeft') {
         fx.splatWall(iso, 2, pt.y, pt.z, sr, (pt.y - pt.py) * 14, -(pt.z - pt.pz) * 14, true);
       } else if (surface === 'wallRight') {
-        fx.splatWall(iso, pt.x, 2, pt.z, sr, (pt.x - pt.px) * 14, -(pt.z - pt.pz) * 14, true);
+        fx.splatWall(iso, pt.x, 2, pt.z, sr, (pt.x - pt.px) * 14, -(pt.z - pt.pz) * 14, true, door, doorOpen);
       } else {
         const svx = ((pt.x - pt.px) - (pt.y - pt.py)) * iso.isoX * 16;
         const svy = ((pt.x - pt.px) + (pt.y - pt.py)) * iso.isoY * 16;
@@ -567,7 +567,7 @@ export class Elf {
 
   // ---- 120 Hz 3D Isometric Ragdoll Physics Substep ----
   stepRag(dt, env, fx, audio, onDeath) {
-    const { iso, sign, workbench, fireplace, sawblade, spikes } = env;
+    const { iso, sign, workbench, fireplace, sawblade, spikes, door, doorOpen } = env;
     const { roomW, roomD, roomH } = iso;
     const g = GRAVITY * dt * dt;
     const P = this.p;
@@ -755,7 +755,7 @@ export class Elf {
         pt.y = pt.r + 4;
         if (vn > 0) {
           pt.py = pt.y - vn * 0.35;
-          this._impact(i, vn / dt, 0, 1, 0, 'wallRight', iso, fx, audio, onDeath);
+          this._impact(i, vn / dt, 0, 1, 0, 'wallRight', iso, fx, audio, onDeath, null, door, doorOpen);
         }
         pt.px = pt.x - (pt.x - pt.px) * 0.90;
         pt.pz = pt.z - (pt.z - pt.pz) * 0.90;

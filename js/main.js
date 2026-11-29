@@ -53,7 +53,7 @@ function targetAliveCount() {
 }
 
 function syncHudLabels() {
-  const narrow = window.innerWidth <= 720;
+  const narrow = window.innerWidth <= 840;
   btnSpawn.querySelector('.btn-label').textContent = narrow ? 'Elves' : 'More Elves';
   btnMusic.querySelector('.btn-label').textContent = narrow
     ? 'Tune'
@@ -66,48 +66,63 @@ function syncHudLabels() {
 
 function computeViewport() {
   const vv = window.visualViewport;
-  const vw = Math.round(vv ? vv.width : window.innerWidth);
-  const vh = Math.round(vv ? vv.height : window.innerHeight);
+  const vw = Math.max(1, Math.round(vv ? vv.width : window.innerWidth));
+  const vh = Math.max(1, Math.round(vv ? vv.height : window.innerHeight));
   dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-  const aspect = vw / Math.max(1, vh);
-  if (aspect < 1.05) {
-    worldW = PORTRAIT_W;
-    viewScale = vw / worldW;
-    worldH = Math.max(760, vh / viewScale);
-  } else if (aspect >= BASE_W / BASE_H) {
-    viewScale = vh / BASE_H;
-    worldH = BASE_H;
+  // When compressed too small for both the workshop diorama and a crisp countdown,
+  // prioritize the centerpiece swinging countdown sign!
+  const counterOnly = vw < 300 || vh < 300 || (vw < 380 && vh < 380);
+  document.body.classList.toggle('counter-only', counterOnly);
+
+  let hudBottomWorld = 32;
+  if (counterOnly) {
+    releaseAllGrabs();
+    canvas.classList.remove('can-grab', 'grabbing');
+    viewScale = Math.max(0.18, Math.min((vw - 20) / 460, (vh - 24) / 172, 1.35));
     worldW = vw / viewScale;
-  } else {
-    viewScale = vw / BASE_W;
-    worldW = BASE_W;
     worldH = vh / viewScale;
+  } else {
+    // Smooth, clip-free scaling across desktop, compressed windows, landscape & mobile portrait!
+    viewScale = Math.min(vw / PORTRAIT_W, vh / BASE_H);
+    worldW = vw / viewScale;
+    worldH = vh / viewScale;
+
+    const isLandscapeShort = vh <= 480 && vw > vh;
+    const isCenteredMobileHud = vw <= 720 && !isLandscapeShort;
+    if (isCenteredMobileHud) {
+      const hudPx = vw <= 380 ? 52 : 58;
+      hudBottomWorld = hudPx / viewScale;
+    } else if (isLandscapeShort) {
+      hudBottomWorld = 24;
+    }
   }
 
   canvas.width = Math.round(vw * dpr);
   canvas.height = Math.round(vh * dpr);
-  layout = scene.getLayout(worldW, worldH);
+  layout = scene.getLayout(worldW, worldH, { counterOnly, hudBottomWorld });
   sign.setAnchor(layout.signRestX, layout.signRestY, layout.signW, layout.signH);
   fx.resize(worldW, worldH, layout.signW, layout.signH);
   syncHudLabels();
 
-  // Keep existing elves cleanly inside the 3D isometric room bounds
-  const { roomW, roomD, roomH } = layout.iso;
-  for (const e of elves) {
-    e.x = clamp(e.x, layout.walkBounds.minX, layout.walkBounds.maxX);
-    e.y = clamp(e.y, layout.walkBounds.minY, layout.walkBounds.maxY);
-    for (const pt of e.p) {
-      if (pt.impaledOn) {
-        pt.impaledOn = null;
-        pt.pin = false;
+  if (!counterOnly) {
+    // Keep existing elves cleanly inside the 3D isometric room bounds
+    const { roomW, roomD, roomH } = layout.iso;
+    for (const e of elves) {
+      e.x = clamp(e.x, layout.walkBounds.minX, layout.walkBounds.maxX);
+      e.y = clamp(e.y, layout.walkBounds.minY, layout.walkBounds.maxY);
+      for (const pt of e.p) {
+        if (pt.impaledOn) {
+          pt.impaledOn = null;
+          pt.pin = false;
+        }
+        pt.x = clamp(pt.x, pt.r + 6, roomW - pt.r - 6);
+        pt.y = clamp(pt.y, pt.r + 6, roomD - pt.r - 6);
+        pt.z = clamp(pt.z, pt.r, roomH - pt.r);
+        pt.px = pt.x; pt.py = pt.y; pt.pz = pt.z;
       }
-      pt.x = clamp(pt.x, pt.r + 6, roomW - pt.r - 6);
-      pt.y = clamp(pt.y, pt.r + 6, roomD - pt.r - 6);
-      pt.z = clamp(pt.z, pt.r, roomH - pt.r);
-      pt.px = pt.x; pt.py = pt.y; pt.pz = pt.z;
+      e.hasImpaledPoint = false;
     }
-    e.hasImpaledPoint = false;
   }
 }
 
@@ -323,6 +338,19 @@ function onPointerDown(ev) {
   const isTouch = ev.pointerType === 'touch';
   const pos = clientToWorld(ev.clientX, ev.clientY);
 
+  if (layout.counterOnly) {
+    const local = sign.worldToLocal(pos.x, pos.y);
+    if (Math.abs(local.x) < sign.w * 0.52 && Math.abs(local.y) < sign.h * 0.52) {
+      ev.preventDefault();
+      const dir = local.x >= 0 ? -1 : 1;
+      sign.vx += dir * 95;
+      sign.vy += 35;
+      sign.vAngle += (local.x / (sign.w * 0.5)) * 1.45;
+      audio.playSignBonk();
+    }
+    return;
+  }
+
   const heldPts = new Set();
   for (const gr of grabs.values()) heldPts.add(gr.e.p[gr.i]);
 
@@ -382,6 +410,12 @@ function onPointerMove(ev) {
   }
 
   if (ev.pointerType !== 'touch' && grabs.size === 0) {
+    if (layout.counterOnly) {
+      const local = sign.worldToLocal(pos.x, pos.y);
+      const onSign = Math.abs(local.x) < sign.w * 0.52 && Math.abs(local.y) < sign.h * 0.52;
+      canvas.classList.toggle('can-grab', onSign);
+      return;
+    }
     const hover = nearestPoint(pos.x, pos.y, false);
     canvas.classList.toggle('can-grab', Boolean(hover));
   }
@@ -497,11 +531,14 @@ function getEnv() {
     sawblade: layout.sawblade,
     spikeBox: layout.spikeBox,
     spikes: layout.spikes,
+    door: layout.door,
+    doorOpen: scene.doorOpenVisual,
   };
 }
 
 function substep(env) {
   sign.update(SUB);
+  if (layout.counterOnly) return;
 
   // Pull pinned grabbed nodes smoothly toward 3D isometric pointer targets
   for (const gr of grabs.values()) {
@@ -536,17 +573,27 @@ function render(time) {
   ctx.save();
   ctx.setTransform(dpr * viewScale, 0, 0, dpr * viewScale, 0, 0);
 
+  if (layout.counterOnly) {
+    scene.renderBackdrop(ctx, layout, time);
+    scene.renderCountdownSign(ctx, sign, layout.ceilingY, fx.signCanvas, time);
+    ctx.restore();
+    return;
+  }
+
   if (fx.screenShake > 0.15) {
     const sx = (Math.random() - 0.5) * fx.screenShake;
     const sy = (Math.random() - 0.5) * fx.screenShake;
     ctx.translate(sx, sy);
   }
 
-  // 1. Isometric room shell (backdrop, cutaway slab, floorboards, rug, back walls, windows, door, fairy lights)
+  // 1. Isometric room shell (backdrop, cutaway slab, floorboards, rug, back walls, windows, doorframe, fairy lights)
   scene.renderRoomShell(ctx, layout, time);
 
   // 2. Persistent cartoon blood splatters, puddles, drag smears & scorch marks on floor/walls
-  fx.renderRoomSplatters(ctx);
+  fx.renderRoomSplatters(ctx, layout.iso);
+
+  // 2b. Swinging arched elf door leaf with sticky 3D-projected blood splatters!
+  scene.renderElfDoorLeaf(ctx, layout, fx.doorCanvas);
 
   // 3. Depth-sorted isometric furniture/hazards + elves!
   // Held elves & high-flying elves render cleanly above foreground furniture.
@@ -571,7 +618,7 @@ function render(time) {
   fx.renderPopups(ctx);
 
   // 6. Hidden-until-first-kill swinging incident counter plaque
-  scene.renderCasualtyPlaque(ctx, layout.isCompact);
+  scene.renderCasualtyPlaque(ctx, layout);
 
   ctx.restore();
 }
@@ -601,36 +648,38 @@ function frame(ms) {
   }
 
   scene.update(dt);
-  for (const e of elves) {
-    e.update(dt, t, env, scares, grabs, fx, audio, handleElfDeath);
-  }
-  for (let i = scares.length - 1; i >= 0; i--) {
-    if ((scares[i].t -= dt) <= 0) scares.splice(i, 1);
-  }
-  fx.update(dt, layout.iso, sign);
-
-  // Fade excess old corpses cleanly
-  const corpses = elves.filter((e) => e.dead && e.held === 0);
-  if (corpses.length > 6) {
-    corpses[0].deadT = Math.max(corpses[0].deadT, 14);
-  }
-  for (const e of corpses) {
-    if (e.deadT > 14) {
-      e.alpha -= dt / 1.5;
+  if (!layout.counterOnly) {
+    for (const e of elves) {
+      e.update(dt, t, env, scares, grabs, fx, audio, handleElfDeath);
     }
-  }
-  elves = elves.filter((e) => e.alpha > 0 || e.held > 0);
-
-  // Keep the workshop lively with fresh elves popping out of the chute door!
-  const aliveCount = elves.filter((e) => e.alive).length;
-  if (aliveCount < targetAliveCount()) {
-    spawnTimer -= dt;
-    if (spawnTimer <= 0) {
-      spawnElfFromDoor(aliveCount === 0);
-      spawnTimer = 1.6 + Math.random() * 1.8;
+    for (let i = scares.length - 1; i >= 0; i--) {
+      if ((scares[i].t -= dt) <= 0) scares.splice(i, 1);
     }
-  } else {
-    spawnTimer = 1.4;
+    fx.update(dt, layout.iso, sign, layout.door, scene.doorOpenVisual, scene.getDoorOpenAngle());
+
+    // Fade excess old corpses cleanly
+    const corpses = elves.filter((e) => e.dead && e.held === 0);
+    if (corpses.length > 6) {
+      corpses[0].deadT = Math.max(corpses[0].deadT, 14);
+    }
+    for (const e of corpses) {
+      if (e.deadT > 14) {
+        e.alpha -= dt / 1.5;
+      }
+    }
+    elves = elves.filter((e) => e.alpha > 0 || e.held > 0);
+
+    // Keep the workshop lively with fresh elves popping out of the chute door!
+    const aliveCount = elves.filter((e) => e.alive).length;
+    if (aliveCount < targetAliveCount()) {
+      spawnTimer -= dt;
+      if (spawnTimer <= 0) {
+        spawnElfFromDoor(aliveCount === 0);
+        spawnTimer = 1.6 + Math.random() * 1.8;
+      }
+    } else {
+      spawnTimer = 1.4;
+    }
   }
 
   render(t);
@@ -646,6 +695,9 @@ window.__WORKSHOP__ = {
     worldH,
     viewScale,
     isCompact: layout.isCompact,
+    counterOnly: layout.counterOnly,
+    doorOpen: scene.doorOpenVisual,
+    doorOpenAngle: scene.getDoorOpenAngle(),
     elfCount: elves.length,
     aliveCount: elves.filter((e) => e.alive).length,
     casualties: scene.casualties,

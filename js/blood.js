@@ -22,17 +22,45 @@ export class EffectsManager {
     this.signW = signW;
     this.signH = signH;
 
-    // Persistent splatter canvas for isometric floor & back walls
-    this.roomCanvas = document.createElement('canvas');
-    this.roomCanvas.width = Math.ceil(worldW);
-    this.roomCanvas.height = Math.ceil(worldH);
-    this.roomCtx = this.roomCanvas.getContext('2d');
+    // Persistent room-local splatter canvases (locked to 3D floorboards & walls across ALL resizes!)
+    this.roomW = 520;
+    this.roomD = 520;
+    this.wallH = 212;
+    this.surfScale = 1.5;
+
+    this.floorCanvas = document.createElement('canvas');
+    this.floorCanvas.width = Math.ceil(this.roomW * this.surfScale);
+    this.floorCanvas.height = Math.ceil(this.roomD * this.surfScale);
+    this.floorCtx = this.floorCanvas.getContext('2d');
+    this.floorCtx.scale(this.surfScale, this.surfScale);
+
+    this.wallLeftCanvas = document.createElement('canvas');
+    this.wallLeftCanvas.width = Math.ceil(this.roomD * this.surfScale);
+    this.wallLeftCanvas.height = Math.ceil(this.wallH * this.surfScale);
+    this.wallLeftCtx = this.wallLeftCanvas.getContext('2d');
+    this.wallLeftCtx.scale(this.surfScale, this.surfScale);
+
+    this.wallRightCanvas = document.createElement('canvas');
+    this.wallRightCanvas.width = Math.ceil(this.roomW * this.surfScale);
+    this.wallRightCanvas.height = Math.ceil(this.wallH * this.surfScale);
+    this.wallRightCtx = this.wallRightCanvas.getContext('2d');
+    this.wallRightCtx.scale(this.surfScale, this.surfScale);
 
     // Persistent splatter canvas clipped to the swinging countdown sign
     this.signCanvas = document.createElement('canvas');
     this.signCanvas.width = Math.ceil(signW);
     this.signCanvas.height = Math.ceil(signH);
     this.signCtx = this.signCanvas.getContext('2d');
+
+    // Persistent splatter canvas in door-local world coordinates (sticky blood on the swinging elf door!)
+    this.doorW = 82;
+    this.doorH = 96;
+    this.doorScale = 2;
+    this.doorCanvas = document.createElement('canvas');
+    this.doorCanvas.width = Math.ceil(this.doorW * this.doorScale);
+    this.doorCanvas.height = Math.ceil(this.doorH * this.doorScale);
+    this.doorCtx = this.doorCanvas.getContext('2d');
+    this.doorCtx.scale(this.doorScale, this.doorScale);
 
     this.particles = [];
     this.drips = [];
@@ -41,27 +69,8 @@ export class EffectsManager {
   }
 
   resize(newW, newH, signW = this.signW, signH = this.signH) {
-    const w = Math.ceil(newW);
-    const h = Math.ceil(newH);
-    if (w !== this.roomCanvas.width || h !== this.roomCanvas.height) {
-      const oldCanvas = this.roomCanvas;
-      const oldW = oldCanvas.width;
-      const oldH = oldCanvas.height;
-
-      const next = document.createElement('canvas');
-      next.width = w;
-      next.height = h;
-      const ctx = next.getContext('2d');
-
-      const offsetX = Math.round((w - oldW) * 0.5);
-      const offsetY = h - oldH;
-      ctx.drawImage(oldCanvas, offsetX, offsetY);
-
-      this.roomCanvas = next;
-      this.roomCtx = ctx;
-      this.worldW = newW;
-      this.worldH = newH;
-    }
+    this.worldW = newW;
+    this.worldH = newH;
 
     const sw = Math.ceil(signW);
     const sh = Math.ceil(signH);
@@ -79,8 +88,11 @@ export class EffectsManager {
   }
 
   clearAll() {
-    this.roomCtx.clearRect(0, 0, this.roomCanvas.width, this.roomCanvas.height);
+    this.floorCtx.clearRect(0, 0, this.roomW, this.roomD);
+    this.wallLeftCtx.clearRect(0, 0, this.roomD, this.wallH);
+    this.wallRightCtx.clearRect(0, 0, this.roomW, this.wallH);
     this.signCtx.clearRect(0, 0, this.signCanvas.width, this.signCanvas.height);
+    this.doorCtx.clearRect(0, 0, this.doorW, this.doorH);
     this.particles.length = 0;
     this.drips.length = 0;
     this.popups.length = 0;
@@ -159,25 +171,172 @@ export class EffectsManager {
     ctx.restore();
   }
 
-  // Splat flat onto the isometric floorboards
-  splatFloor(iso, rx, ry, radius, svx = 0, svy = 0) {
-    const p = isoToScreen(iso, rx, ry, 0);
-    this._drawSplat(this.roomCtx, p.sx, p.sy, radius, svx, svy, 0.90, 0.52);
+  _doorTopZ(door, u) {
+    const w = door.x1 - door.x0;
+    if (u < 0 || u > w) return -1;
+    const archStartZ = door.h - w * 0.48;
+    const c = (2 * u) / w - 1;
+    return archStartZ + (door.h - archStartZ) * Math.sqrt(Math.max(0, 1 - c * c));
   }
 
-  // Splat onto either back wall (with gravity blood drips running down to the floor base!)
-  splatWall(iso, rx, ry, rz, radius, svx = 0, svy = 0, spawnDrip = true) {
-    const p = isoToScreen(iso, rx, ry, rz);
-    const base = isoToScreen(iso, rx, ry, 0);
-    this._drawSplat(this.roomCtx, p.sx, p.sy, radius, svx, svy, 0.92, 1.0);
+  _isInsideDoorArch(door, rx, rz) {
+    const u = rx - door.x0;
+    const topZ = this._doorTopZ(door, u);
+    return topZ >= 0 && rz >= 0 && rz <= topZ;
+  }
+
+  _traceDoorArchOnWallRight(ctx, door) {
+    const { x0, x1, h } = door;
+    const w = x1 - x0;
+    const archStartZ = h - w * 0.48;
+    const wh = this.wallH;
+    ctx.moveTo(x0, wh);
+    ctx.lineTo(x0, wh - archStartZ);
+    const steps = 12;
+    for (let i = 1; i < steps; i++) {
+      const a = Math.PI * (1 - i / steps);
+      const rx = x0 + w * (0.5 + 0.5 * Math.cos(a));
+      const rz = archStartZ + (h - archStartZ) * Math.sin(a);
+      ctx.lineTo(rx, wh - rz);
+    }
+    ctx.lineTo(x1, wh - archStartZ);
+    ctx.lineTo(x1, wh);
+    ctx.closePath();
+  }
+
+  _traceDoorArchLocal(ctx) {
+    const w = this.doorW;
+    const h = this.doorH;
+    const archStartZ = h - w * 0.48;
+    const archStartDv = h - archStartZ;
+    ctx.beginPath();
+    ctx.moveTo(0, h);
+    ctx.lineTo(0, archStartDv);
+    const steps = 12;
+    for (let i = 1; i < steps; i++) {
+      const a = Math.PI * (1 - i / steps);
+      const u = w * (0.5 + 0.5 * Math.cos(a));
+      const z = archStartZ + (h - archStartZ) * Math.sin(a);
+      ctx.lineTo(u, h - z);
+    }
+    ctx.lineTo(w, archStartDv);
+    ctx.lineTo(w, h);
+    ctx.closePath();
+  }
+
+  // Splat sticky blood directly onto the arched elf door in door-local coordinates (u, dv)
+  splatDoor(u, dv, radius, vx = 0, vy = 0, spawnDrip = true) {
+    const ctx = this.doorCtx;
+    ctx.save();
+    this._traceDoorArchLocal(ctx);
+    ctx.clip();
+    this._drawSplat(ctx, u, dv, radius, vx, vy, 0.93, 1.0);
+    ctx.restore();
+
     if (spawnDrip && radius > 5 && this.drips.length < 110) {
       const count = radius > 11 ? 2 : 1;
       for (let i = 0; i < count; i++) {
         this.drips.push({
-          target: 'room',
-          x: p.sx + rand(-radius * 0.5, radius * 0.5),
-          y: p.sy + rand(0, radius * 0.35),
-          maxY: base.sy + 2,
+          target: 'door',
+          x: u + rand(-radius * 0.45, radius * 0.45),
+          y: dv + rand(0, radius * 0.3),
+          maxY: this.doorH - 1,
+          r: rand(1.4, Math.min(3.2, radius * 0.24)),
+          speed: rand(10, 26),
+          life: rand(1.1, 3.8),
+          color: pick(BLOOD_PALETTE),
+        });
+      }
+    }
+  }
+
+  // Splat flat onto the room-local floorboards (automatically isometric-projected at any viewport size!)
+  splatFloor(iso, rx, ry, radius, svx = 0, svy = 0) {
+    const ix = Math.max(0.1, iso.isoX);
+    const iy = Math.max(0.1, iso.isoY);
+    const fvx = 0.5 * (svx / ix + svy / iy);
+    const fvy = 0.5 * (svy / iy - svx / ix);
+    this._drawSplat(this.floorCtx, rx, ry, radius * 1.15, fvx, fvy, 0.90, 1.0);
+  }
+
+  // Splat onto either back wall in room-local wall coordinates (locked to timber planks across resizes!).
+  // Automatically routes blood on the elf chute door onto doorCanvas and masks the doorway opening
+  // out of wallRightCanvas so blood sticks to the swinging door instead of floating over the open hole!
+  splatWall(iso, rx, ry, rz, radius, svx = 0, svy = 0, spawnDrip = true, door = null, doorOpen = 0) {
+    const isBackRight = ry <= 4;
+    const wh = this.wallH;
+    const dv = wh - rz;
+
+    if (!isBackRight) {
+      // Back-Left wall (x = 0, coords (ry, wallH - rz))
+      this._drawSplat(this.wallLeftCtx, ry, dv, radius * 1.05, svx, svy, 0.92, 1.0);
+      if (spawnDrip && radius > 5 && this.drips.length < 110) {
+        const count = radius > 11 ? 2 : 1;
+        for (let i = 0; i < count; i++) {
+          this.drips.push({
+            target: 'wallLeft',
+            x: ry + rand(-radius * 0.5, radius * 0.5),
+            y: dv + rand(0, radius * 0.35),
+            maxY: wh - 1,
+            r: rand(1.6, Math.min(3.8, radius * 0.26)),
+            speed: rand(12, 32),
+            life: rand(1.2, 4.2),
+            color: pick(BLOOD_PALETTE),
+          });
+        }
+      }
+      return;
+    }
+
+    // Back-Right wall (y = 0, coords (rx, wallH - rz))
+    let insideArch = false;
+    let nearDoor = false;
+
+    if (door) {
+      const w = door.x1 - door.x0;
+      const u = rx - door.x0;
+      const doorDv = door.h - rz;
+      const pad = radius * 2.5 + 4;
+      nearDoor = u >= -pad && u <= w + pad && rz >= -pad && rz <= door.h + pad;
+      insideArch = this._isInsideDoorArch(door, rx, rz);
+
+      // Stamp onto the door leaf itself whenever the door is closed (or nearly closed)
+      if (nearDoor && doorOpen < 0.18) {
+        this.splatDoor(u, doorDv, radius * 1.05, svx, svy, spawnDrip && insideArch);
+      }
+    }
+
+    if (nearDoor && door) {
+      // Paint onto the surrounding wall while clipping OUT the doorway arch opening!
+      const ctx = this.wallRightCtx;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, this.roomW, wh);
+      this._traceDoorArchOnWallRight(ctx, door);
+      ctx.clip('evenodd');
+      this._drawSplat(ctx, rx, dv, radius * 1.05, svx, svy, 0.92, 1.0);
+      ctx.restore();
+    } else {
+      this._drawSplat(this.wallRightCtx, rx, dv, radius * 1.05, svx, svy, 0.92, 1.0);
+    }
+
+    if (spawnDrip && !insideArch && radius > 5 && this.drips.length < 110) {
+      const count = radius > 11 ? 2 : 1;
+      for (let i = 0; i < count; i++) {
+        const dripRx = rx + rand(-radius * 0.5, radius * 0.5);
+        let maxY = wh - 1;
+        if (door) {
+          const topZ = this._doorTopZ(door, dripRx - door.x0);
+          if (topZ >= 0) {
+            if (rz <= topZ) continue; // drip would start inside the doorway opening
+            maxY = Math.min(maxY, wh - topZ - 1);
+          }
+        }
+        this.drips.push({
+          target: 'wallRight',
+          x: dripRx,
+          y: dv + rand(0, radius * 0.35),
+          maxY,
           r: rand(1.6, Math.min(3.8, radius * 0.26)),
           speed: rand(12, 32),
           life: rand(1.2, 4.2),
@@ -206,46 +365,43 @@ export class EffectsManager {
   }
 
   smearFloor(iso, rx1, ry1, rx2, ry2, width = 7, alpha = 0.42) {
-    const p1 = isoToScreen(iso, rx1, ry1, 0);
-    const p2 = isoToScreen(iso, rx2, ry2, 0);
-    const ctx = this.roomCtx;
+    const ctx = this.floorCtx;
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.strokeStyle = pick(BLOOD_PALETTE);
-    ctx.lineWidth = width;
+    ctx.lineWidth = width * 1.15;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(p1.sx, p1.sy);
-    ctx.lineTo(p2.sx, p2.sy);
+    ctx.moveTo(rx1, ry1);
+    ctx.lineTo(rx2, ry2);
     ctx.stroke();
     ctx.restore();
   }
 
   scorchFloor(iso, rx, ry, radius) {
-    const p = isoToScreen(iso, rx, ry, 0);
-    const ctx = this.roomCtx;
+    const ctx = this.floorCtx;
+    const r = radius * 1.15;
     ctx.save();
-    ctx.translate(p.sx, p.sy);
-    ctx.scale(1, 0.54);
-    const grad = ctx.createRadialGradient(0, 0, 2, 0, 0, radius);
+    ctx.translate(rx, ry);
+    const grad = ctx.createRadialGradient(0, 0, 2, 0, 0, r);
     grad.addColorStop(0, 'rgba(28, 18, 14, 0.52)');
     grad.addColorStop(0.6, 'rgba(38, 24, 18, 0.24)');
     grad.addColorStop(1, 'rgba(38, 24, 18, 0)');
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
 
   poolFloor(iso, rx, ry, radius) {
-    const p = isoToScreen(iso, rx, ry, 0);
-    const ctx = this.roomCtx;
+    const ctx = this.floorCtx;
+    const r = radius * 1.15;
     ctx.save();
     ctx.fillStyle = '#a80c13';
     ctx.globalAlpha = 0.40;
     ctx.beginPath();
-    ctx.ellipse(p.sx, p.sy, radius, radius * 0.48, 0, 0, Math.PI * 2);
+    ctx.arc(rx, ry, r, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
@@ -425,23 +581,33 @@ export class EffectsManager {
     });
   }
 
-  update(dt, iso, sign) {
+  update(dt, iso, sign, door = null, doorOpen = 0, openAngle = 0) {
     if (this.screenShake > 0.05) {
       this.screenShake *= Math.pow(0.002, dt);
     } else {
       this.screenShake = 0;
     }
 
-    // Dripping blood streaks on walls and swinging sign
+    // Dripping blood streaks on walls, swinging sign, and swinging elf door
     for (let i = this.drips.length - 1; i >= 0; i--) {
       const d = this.drips[i];
       d.life -= dt;
       d.y += d.speed * dt;
       d.r = Math.max(0.7, d.r - dt * 0.25);
 
-      const ctx = d.target === 'sign' ? this.signCtx : this.roomCtx;
+      const ctx = d.target === 'sign'
+        ? this.signCtx
+        : d.target === 'door'
+          ? this.doorCtx
+          : d.target === 'wallLeft'
+            ? this.wallLeftCtx
+            : this.wallRightCtx;
       if (d.y < d.maxY && d.life > 0) {
         ctx.save();
+        if (d.target === 'door') {
+          this._traceDoorArchLocal(ctx);
+          ctx.clip();
+        }
         ctx.fillStyle = d.color;
         ctx.globalAlpha = 0.85;
         ctx.beginPath();
@@ -452,6 +618,11 @@ export class EffectsManager {
         this.drips.splice(i, 1);
       }
     }
+
+    const doorCos = Math.cos(openAngle);
+    const doorSin = Math.sin(openAngle);
+    const doorNx = -doorSin;
+    const doorNy = doorCos;
 
     // Update 3D particles
     for (let i = this.particles.length - 1; i >= 0; i--) {
@@ -478,6 +649,28 @@ export class EffectsManager {
             continue;
           }
         }
+        // Splat onto the swung-out open elf door leaf in 3D!
+        if (door && doorOpen > 0.12) {
+          const dx = p.x - door.x0;
+          const dy = p.y;
+          const dist = dx * doorNx + dy * doorNy;
+          const u = dx * doorCos + dy * doorSin;
+          const w = door.x1 - door.x0;
+          if (Math.abs(dist) < 5.5 && u >= 0 && u <= w && p.z >= 0 && p.z <= this._doorTopZ(door, u)) {
+            if (p.vx * doorNx + p.vy * doorNy <= 40 && Math.random() < 0.82) {
+              this.splatDoor(
+                u,
+                door.h - p.z,
+                p.r * 1.15,
+                (p.vx * doorCos + p.vy * doorSin) * 0.2,
+                -p.vz * 0.2,
+                true
+              );
+            }
+            this.particles.splice(i, 1);
+            continue;
+          }
+        }
         // Back-Left wall (x <= 4)
         if (p.x <= 4 && p.y >= 0 && p.y <= iso.roomD && p.z >= 0 && p.z <= iso.wallH) {
           if (Math.random() < 0.78) {
@@ -488,8 +681,13 @@ export class EffectsManager {
         }
         // Back-Right wall (y <= 4)
         if (p.y <= 4 && p.x >= 0 && p.x <= iso.roomW && p.z >= 0 && p.z <= iso.wallH) {
+          // If the elf door is swung open, blood hitting the open doorway flies into the dark chute!
+          if (door && doorOpen > 0.12 && this._isInsideDoorArch(door, p.x, p.z)) {
+            this.particles.splice(i, 1);
+            continue;
+          }
           if (Math.random() < 0.78) {
-            this.splatWall(iso, p.x, 2, p.z, p.r * 1.15, p.vx * 0.2, -p.vz * 0.2, true);
+            this.splatWall(iso, p.x, 2, p.z, p.r * 1.15, p.vx * 0.2, -p.vz * 0.2, true, door, doorOpen);
           }
           this.particles.splice(i, 1);
           continue;
@@ -534,8 +732,24 @@ export class EffectsManager {
     }
   }
 
-  renderRoomSplatters(ctx) {
-    ctx.drawImage(this.roomCanvas, 0, 0);
+  renderRoomSplatters(ctx, iso) {
+    // 1. Back-Left wall splatters (x = 0)
+    ctx.save();
+    ctx.transform(-iso.isoX, iso.isoY, 0, 1, iso.originX, iso.originY - iso.wallH);
+    ctx.drawImage(this.wallLeftCanvas, 0, 0, this.roomD, this.wallH);
+    ctx.restore();
+
+    // 2. Back-Right wall splatters (y = 0, doorway arch masked out)
+    ctx.save();
+    ctx.transform(iso.isoX, iso.isoY, 0, 1, iso.originX, iso.originY - iso.wallH);
+    ctx.drawImage(this.wallRightCanvas, 0, 0, this.roomW, this.wallH);
+    ctx.restore();
+
+    // 3. Floorboard splatters, smears, puddles & scorch marks (z = 0)
+    ctx.save();
+    ctx.transform(iso.isoX, iso.isoY, -iso.isoX, iso.isoY, iso.originX, iso.originY);
+    ctx.drawImage(this.floorCanvas, 0, 0, this.roomW, this.roomD);
+    ctx.restore();
   }
 
   renderParticles(ctx, iso) {

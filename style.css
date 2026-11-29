@@ -134,7 +134,26 @@ html, body {
   50% { transform: translateY(-4px) rotate(-0.5deg); }
 }
 
-/* Portrait / narrow mobile layout */
+/* Counter-priority mode when viewport is compressed too small for the full workshop */
+body.counter-only .hud,
+body.counter-only .hint {
+  display: none;
+}
+
+/* Medium compressed desktop widths: keep hint and HUD comfortably separated */
+@media (max-width: 840px) {
+  .wood-btn {
+    padding: 7px 11px;
+    font-size: 13px;
+  }
+
+  .hint {
+    font-size: 16px;
+    padding: 5px 12px;
+  }
+}
+
+/* Portrait / narrow mobile & square compressed layout */
 @media (max-width: 720px) {
   .hud {
     left: max(8px, env(safe-area-inset-left));
@@ -146,6 +165,7 @@ html, body {
 
   .wood-btn {
     flex: 1 1 0;
+    min-width: 0;
     max-width: 120px;
     min-height: 40px;
     padding: 6px 8px;
@@ -163,9 +183,9 @@ html, body {
 
   .hint {
     left: 50%;
-    bottom: calc(64px + env(safe-area-inset-bottom));
+    bottom: calc(60px + env(safe-area-inset-bottom));
     transform: translateX(-50%) rotate(-1deg);
-    font-size: 16px;
+    font-size: 15px;
     white-space: nowrap;
     animation: hint-bob-mobile 2.6s ease-in-out infinite;
   }
@@ -175,35 +195,90 @@ html, body {
   }
 }
 
+/* Extra-narrow phones (300px - 380px): prevent horizontal button overflow */
+@media (max-width: 380px) {
+  .hud {
+    left: max(6px, env(safe-area-inset-left));
+    right: max(6px, env(safe-area-inset-right));
+    bottom: max(8px, env(safe-area-inset-bottom));
+    gap: 4px;
+  }
+
+  .wood-btn {
+    min-height: 36px;
+    padding: 5px 4px;
+    border-width: 2px;
+    border-radius: 10px;
+    font-size: 11px;
+    gap: 3px;
+    box-shadow: 0 2.5px 0 var(--ink), inset 0 1.5px 0 rgba(255, 255, 255, 0.45);
+  }
+
+  .btn-svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  .hint {
+    bottom: calc(52px + env(safe-area-inset-bottom));
+    font-size: 14px;
+    padding: 4px 10px;
+  }
+}
+
 @keyframes hint-bob-mobile {
   0%, 100% { transform: translateX(-50%) translateY(0) rotate(-1deg); }
   50% { transform: translateX(-50%) translateY(-4px) rotate(-0.3deg); }
 }
 
-/* Short landscape phones */
-@media (max-height: 460px) and (orientation: landscape) {
+/* Short landscape phones & compressed short windows */
+@media (max-height: 480px) and (orientation: landscape) {
   .hud {
+    left: auto;
     right: max(10px, env(safe-area-inset-right));
-    bottom: max(6px, env(safe-area-inset-bottom));
-    gap: 6px;
+    bottom: max(8px, env(safe-area-inset-bottom));
+    justify-content: flex-end;
+    gap: 5px;
   }
 
   .wood-btn {
+    flex: 0 0 auto;
+    max-width: none;
+    min-height: 32px;
     padding: 5px 9px;
-    font-size: 11px;
-    border-width: 2.5px;
-    border-radius: 11px;
+    font-size: 11.5px;
+    gap: 4px;
+    border-width: 2.2px;
+    border-radius: 10px;
+    box-shadow: 0 2.5px 0 var(--ink), inset 0 1.5px 0 rgba(255, 255, 255, 0.45);
   }
 
   .btn-svg {
-    width: 15px;
-    height: 15px;
+    width: 14px;
+    height: 14px;
   }
 
   .hint {
-    left: max(12px, env(safe-area-inset-left));
+    left: max(10px, env(safe-area-inset-left));
     bottom: max(8px, env(safe-area-inset-bottom));
-    font-size: 14px;
+    transform: rotate(-1.5deg);
+    animation: hint-bob 2.6s ease-in-out infinite;
+    font-size: 13.5px;
     padding: 4px 10px;
+  }
+
+  .hint.hidden {
+    transform: translateY(10px) rotate(-1.5deg);
+  }
+}
+
+/* Narrow short landscape windows where side-by-side hint + HUD would collide */
+@media (max-height: 480px) and (max-width: 560px) and (orientation: landscape) {
+  .hint {
+    left: auto;
+    right: max(10px, env(safe-area-inset-right));
+    bottom: calc(46px + env(safe-area-inset-bottom));
+    font-size: 12.5px;
+    padding: 3px 9px;
   }
 }
