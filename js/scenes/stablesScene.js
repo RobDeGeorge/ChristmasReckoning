@@ -455,6 +455,7 @@ export class StablesScene extends BaseIsoScene {
       const elf = new Elf(st.x, st.y, {
         heading: st.face,
         prop: tool,
+        isStablehand: true,
         stationId: st.id,
         workKind: st.kind,
       });
@@ -513,6 +514,7 @@ export class StablesScene extends BaseIsoScene {
     const elf = new Elf(door.spawnX, door.spawnY, {
       heading: Math.PI * 0.5 + (Math.random() - 0.5) * 0.5,
       prop: 'pitchfork',
+      isStablehand: true,
       spawnDrop: true,
       zOffset: 10,
       vx: (Math.random() - 0.5) * 120,
