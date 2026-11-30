@@ -204,7 +204,8 @@ export class WorkshopScene extends BaseIsoScene {
     const { iso, fireplace } = layout;
     if (actor.enterChimney && actor.chimneyCooldown <= 0) {
       const chimScr = isoToScreen(iso, fireplace.chimCenterX, fireplace.chimCenterY, fireplace.chimTopZ);
-      if (Math.hypot(gr.lastScrX - chimScr.sx, gr.lastScrY - chimScr.sy) < 58) {
+      // A torn-off part just drops in; only the body itself gets the chimney ride.
+      if (Math.hypot(gr.lastScrX - chimScr.sx, gr.lastScrY - chimScr.sy) < 58 && !actor.isLoosePoint(gr.i)) {
         actor.enterChimney(fireplace, iso, fx, audio, (d) => this.triggerChimneyRumble(d));
         return true;
       }
@@ -225,7 +226,8 @@ export class WorkshopScene extends BaseIsoScene {
         pt.x >= fireplace.chimX0 - 8 && pt.x <= fireplace.chimX1 + 14 &&
         pt.y >= fireplace.chimY0 - 8 && pt.y <= fireplace.chimY1 + 8 &&
         pt.z >= fireplace.chimTopZ - 26 && pt.z <= fireplace.chimTopZ + 32 &&
-        (pt.z - pt.pz) <= 0.8
+        (pt.z - pt.pz) <= 0.8 &&
+        !actor.isLoosePoint(i)
       ) {
         actor.enterChimney(fireplace, iso, fx, audio, (d) => this.triggerChimneyRumble(d));
         return true;
@@ -235,7 +237,7 @@ export class WorkshopScene extends BaseIsoScene {
         pt.y >= fireplace.fireY0 && pt.y <= fireplace.fireY1 &&
         pt.z >= fireplace.fireZ0 && pt.z <= fireplace.fireZ1
       ) {
-        actor.ignite(iso, fx, audio);
+        actor.ignite(iso, fx, audio, { ptIndex: i });
       }
     }
 

@@ -188,6 +188,8 @@ export class RagdollActor {
         bleedTimer: 0,
         shock: 0,
         shockCd: 0,
+        fire: false,
+        fireT: 0,
       });
       this.tp.push([0, 0, 0]);
     }
@@ -276,7 +278,7 @@ export class RagdollActor {
 
   // Every point still physically joined to ptIndex. A severed bone keeps its far half tied to
   // the new stump point, so a torn-off head or limb forms its own piece, separate from the body.
-  _shockComponent(ptIndex) {
+  _pieceOf(ptIndex) {
     const seen = new Set([ptIndex]);
     let changed = true;
     while (changed) {
@@ -290,6 +292,11 @@ export class RagdollActor {
       }
     }
     return seen;
+  }
+
+  // True when ptIndex sits on a torn-off part rather than the main body.
+  isLoosePoint(ptIndex) {
+    return !this._pieceOf(ptIndex).has(2);
   }
 
   canShockPoint(ptIndex) {
@@ -633,7 +640,33 @@ export class RagdollActor {
     }
   }
 
+  // Put out the piece that ptIndex belongs to. Only dousing the main body (the hip's piece)
+  // stops the actor itself burning; a severed part is put out on its own.
+  extinguishPiece(ptIndex = 2) {
+    const piece = this._pieceOf(this.p[ptIndex] ? ptIndex : 2);
+    for (const i of piece) {
+      this.p[i].fire = false;
+      this.p[i].fireT = 0;
+    }
+    if (piece.has(2)) this.onFire = false;
+  }
+
+  // opts.ptIndex is the point that touched the flames; only its connected piece catches fire.
   ignite(iso, fx, audio, opts = {}) {
+    const piece = this._pieceOf(this.p[opts.ptIndex] ? opts.ptIndex : 2);
+    let fresh = false;
+    for (const i of piece) {
+      if (!this.p[i].fire) {
+        this.p[i].fire = true;
+        this.p[i].fireT = 0;
+        fresh = true;
+      }
+    }
+    if (!piece.has(2)) {
+      // A severed part burns by itself; the body it came from is unaffected.
+      if (fresh && !opts.silent) audio.playFireWhoosh();
+      return;
+    }
     if (this.onFire) return;
     this.onFire = true;
     this.prop = null;
@@ -654,7 +687,7 @@ export class RagdollActor {
     const src = this.p[ptIndex] || this.p[2];
     if (src.shockCd > 0) return;
     // Only the piece that actually touched the source gets electrocuted.
-    const piece = this._shockComponent(this.p[ptIndex] ? ptIndex : 2);
+    const piece = this._pieceOf(this.p[ptIndex] ? ptIndex : 2);
     const cooldown = isHeld ? 0.22 : 0.34;
     for (const i of piece) {
       const pt = this.p[i];
@@ -737,6 +770,21 @@ export class RagdollActor {
   }
 
   crushByPress(press, iso, fx, audio, onDeath) {
+    // If only a torn-off part is under the ram, squash that part and leave the body alone.
+    const body = this._pieceOf(2);
+    const inZone = (pt) => pt.x >= press.x0 - 12 && pt.x <= press.x1 + 12 && pt.y >= press.y0 - 12 && pt.y <= press.y1 + 12;
+    let bodyUnder = false;
+    for (const i of body) if (inZone(this.p[i])) { bodyUnder = true; break; }
+    if (!bodyUnder) {
+      for (const pt of this.p) {
+        if (!inZone(pt) || pt.pin) continue;
+        pt.z = pt.pz = press.bedZ + pt.r * 0.45;
+        pt.bleedTimer = Math.max(pt.bleedTimer, 2.0);
+      }
+      fx.burstBlood3D(press.centerX, press.centerY, press.bedZ + 8, 14, 0, 0, 120, 360, 1.0);
+      return;
+    }
+
     if (this.state !== 'rag') {
       this.toRag(0, 0, 0);
     }
@@ -869,6 +917,8 @@ export class RagdollActor {
       bleedTimer: 3.5,
       shock: a.shock || 0,
       shockCd: a.shockCd || 0,
+      fire: false,
+      fireT: 0,
     };
     setPointVel3D(stumpPt, (a.x - a.px) / SUB + popX, (a.y - a.py) / SUB + popY, (a.z - a.pz) / SUB + popZ);
     this.p.push(stumpPt);
@@ -1327,14 +1377,50 @@ export class RagdollActor {
     }
 
     // Fire burning logic
+    // Fire is tracked per connected piece: `onFire` is the main body (the hip's piece), while a
+    // severed part can burn, or stay unburnt, independently of it.
+    let burningPts = null;
+    for (const pt of this.p) if (pt.fire) (burningPts || (burningPts = [])).push(pt);
+    if (burningPts) {
+      const body = this._pieceOf(2);
+      const loose = [];
+      for (let i = 0; i < this.p.length; i++) {
+        const pt = this.p[i];
+        if (!pt.fire) continue;
+        if (body.has(i)) {
+          if (!this.onFire) { pt.fire = false; pt.fireT = 0; }   // body was put out elsewhere
+          continue;
+        }
+        pt.fireT += dt;
+        if (pt.fireT > 3.6 && Math.random() < dt * 0.9) { pt.fire = false; pt.fireT = 0; continue; }
+        loose.push(pt);
+      }
+      if (loose.length) {
+        if (Math.random() < dt * 22) {
+          const pt = pick(loose);
+          fx.emitFlame3D(pt.x, pt.y, pt.z, 1);
+        }
+        if (Math.random() < dt * 9) {
+          const pt = pick(loose);
+          fx.emitSmoke3D(pt.x, pt.y, pt.z + 8, 1);
+        }
+        if (Math.random() < dt * 3) {
+          const pt = pick(loose);
+          if (pt.z < 30) fx.scorchFloor(iso, pt.x, pt.y, rand(6, 12));
+        }
+      }
+    }
+
     if (this.onFire) {
       this.burnAmount = Math.min(1, this.burnAmount + dt * 0.28);
       if (Math.random() < dt * 36) {
-        const pt = pick([this.p[0], this.p[1], this.p[2]]);
+        const core = [this.p[0], this.p[1], this.p[2]].filter((pt) => pt.fire);
+        const pt = core.length ? pick(core) : this.p[2];
         fx.emitFlame3D(pt.x, pt.y, pt.z, 1);
       }
       if (Math.random() < dt * 18) {
-        fx.emitSmoke3D(this.p[0].x, this.p[0].y, this.p[0].z + 10, 1);
+        const top = this.p[0].fire ? this.p[0] : this.p[1];
+        fx.emitSmoke3D(top.x, top.y, top.z + 10, 1);
       }
       if (Math.random() < dt * 5 && this.p[2].z < 48) {
         fx.scorchFloor(iso, this.p[2].x, this.p[2].y, rand(12, 22));
@@ -1352,7 +1438,7 @@ export class RagdollActor {
           fx.addImpactPopup(scr.sx, scr.sy - 28, 'CRISPY!', '#ff9e00');
         }
       } else if (this.burnAmount >= 1 && Math.random() < dt * 0.9) {
-        this.onFire = false;
+        this.extinguishPiece(2);
       }
     }
 

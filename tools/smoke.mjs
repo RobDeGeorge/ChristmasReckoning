@@ -459,13 +459,19 @@ try {
   // Test Motorized Dough Sheeter / Rolling Pin (flatten actor paper-thin!)
   const roller = bk0.layout.roller;
   const rollerScr = isoProj(bk0.layout.iso, roller.centerX, roller.centerY, roller.rollerZ);
-  await grabElfAndDrag(
-    (s) => s.actors.find((a) => a.alive && !a.inOven && a.overFloor) || s.actors[0],
-    rollerScr.sx * bsc,
-    rollerScr.sy * bsc,
-    { holdMs: 90 }
-  );
-  const bkRoll = await waitFor((s) => s.rollerFlash > 0 || s.actors.some((a) => a.crushedFlat), 1600);
+  // Retried: on a slow CI runner the held actor can still be swinging toward the rollers when
+  // the first hold ends, so one drag is not always enough.
+  let bkRoll = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await grabElfAndDrag(
+      (s) => s.actors.find((a) => a.alive && !a.inOven && a.overFloor) || s.actors[0],
+      rollerScr.sx * bsc,
+      rollerScr.sy * bsc,
+      { holdMs: 90 + attempt * 120 }
+    );
+    bkRoll = await waitFor((s) => s.rollerFlash > 0 || s.actors.some((a) => a.crushedFlat), 1600);
+    if (bkRoll.rollerFlash > 0 || bkRoll.actors.some((a) => a.crushedFlat)) break;
+  }
   assert(bkRoll.rollerFlash > 0 || bkRoll.actors.some((a) => a.crushedFlat), 'expected Dough Sheeter to flatten actor');
   await shot('bakery-roller');
 

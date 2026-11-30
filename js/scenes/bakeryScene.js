@@ -202,7 +202,8 @@ export class BakeryScene extends BaseIsoScene {
     const { iso, oven } = layout;
     if (oven && actor.enterOven && actor.ovenCooldown <= 0) {
       const ovScr = isoToScreen(iso, oven.mouthX, oven.mouthY, oven.mouthZ);
-      if (Math.hypot(gr.lastScrX - ovScr.sx, gr.lastScrY - ovScr.sy) < 66) {
+      // A torn-off part just drops; only the body itself gets baked.
+      if (Math.hypot(gr.lastScrX - ovScr.sx, gr.lastScrY - ovScr.sy) < 66 && !actor.isLoosePoint(gr.i)) {
         actor.enterOven(oven, iso, fx, audio, (d) => this.triggerOvenBake(d));
         return true;
       }
@@ -218,7 +219,8 @@ export class BakeryScene extends BaseIsoScene {
       if (
         pt.x >= oven.x0 + 18 && pt.x <= oven.x1 - 18 &&
         pt.y >= oven.y0 - 4 && pt.y <= oven.y1 + 22 &&
-        pt.z >= 12 && pt.z <= 86
+        pt.z >= 12 && pt.z <= 86 &&
+        !actor.isLoosePoint(i)
       ) {
         actor.enterOven(oven, iso, fx, audio, (d) => this.triggerOvenBake(d));
         return true;
@@ -230,7 +232,7 @@ export class BakeryScene extends BaseIsoScene {
         pt.y <= oven.y1 + 24 &&
         pt.z >= 10 && pt.z <= 88
       ) {
-        actor.ignite(iso, fx, audio);
+        actor.ignite(iso, fx, audio, { ptIndex: i });
         this.ovenGlow = Math.max(this.ovenGlow, 0.55);
       }
     }
@@ -281,7 +283,9 @@ export class BakeryScene extends BaseIsoScene {
       if (onRollers && actor.rollerCooldown <= 0) {
         actor.rollerCooldown = 0.65;
         this.rollerFlash = 0.55;
-        actor.crushedFlat = true;
+        // Only the piece on the rollers gets flattened and spat out, not parts lying elsewhere.
+        const rolled = actor._pieceOf(i);
+        if (rolled.has(2)) actor.crushedFlat = true;
         audio.playRollSquish();
         fx.burstFlour3D(roller.centerX, roller.centerY, roller.rollerZ + 8, 24);
         fx.splatCustomFloor(iso, roller.x1 + rand(18, 62), roller.centerY + rand(-34, 34), rand(14, 22), '#fffdf8', 0.72);
@@ -290,7 +294,8 @@ export class BakeryScene extends BaseIsoScene {
         fx.addImpactPopup(scr.sx, scr.sy - 14, pick(['ROLLED!', 'FLAT!', 'SQUISHED!']), '#ffe066');
 
         // Spit flattened actor cleanly eastward (+X) into the open loop!
-        for (const q of actor.p) {
+        for (const qi of rolled) {
+          const q = actor.p[qi];
           if (q.pin) continue;
           setPointVel3D(q, 420 + rand(-50, 90), rand(-120, 120), 210 + rand(30, 110));
         }
@@ -314,10 +319,11 @@ export class BakeryScene extends BaseIsoScene {
         pt.py = pt.y - (pt.y - pt.py) * drag;
         pt.pz = pt.z - (pt.z - pt.pz) * 0.88;
       }
+      if (i > 2 && pt.fire && actor.isLoosePoint(i)) actor.extinguishPiece(i);
       if (i <= 2) {
         const speed = Math.hypot(pt.x - pt.px, pt.y - pt.py, pt.z - pt.pz) / dt;
-        if (actor.onFire) {
-          actor.onFire = false;
+        if (pt.fire) {
+          actor.extinguishPiece(i);
           this.cocoaSplash = Math.max(this.cocoaSplash, 0.85);
           audio.playWaterSplash();
           fx.burstCocoa3D(pt.x, pt.y, cocoaVat.liquidZ, 24);

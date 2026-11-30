@@ -830,7 +830,9 @@ function releaseGrab(pointerId) {
     const outSpd = Math.min(960, Math.max(540, Math.hypot(gr.scrVx, gr.scrVy) * 0.72));
     const midA = (windowThrow.a0 + windowThrow.a1) * 0.5;
     const midZ = (windowThrow.z0 + windowThrow.z1) * 0.5;
-    for (const p of e.p) {
+    // Only the piece being held gets thrown; parts torn off earlier stay where they lie.
+    for (const pi of e._pieceOf(gr.i)) {
+      const p = e.p[pi];
       if (p.pin) continue;
       if (windowThrow.wall === 'left') {
         const flightT = clamp(Math.max(0.08, p.x / outSpd), 0.08, 0.36);
@@ -846,7 +848,8 @@ function releaseGrab(pointerId) {
     }
   } else if (!scene.onReleaseGrab(e, gr, layout, fx, audio)) {
     const upwardLift = recentMs < 90 && gr.scrVy < -350 ? Math.min(950, -gr.scrVy * 0.55) : 0;
-    for (const p of e.p) {
+    for (const pi of e._pieceOf(gr.i)) {
+      const p = e.p[pi];
       if (p.pin) continue;
       if (upwardLift > 0) p.pz -= upwardLift * SUB;
       clampPointVel3D(p);

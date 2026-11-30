@@ -261,8 +261,8 @@ export class StablesScene extends BaseIsoScene {
 
     // HAZARD 1: Hanging Oil Lantern (Fire!)
     if (lantern && Math.hypot(pt.x - lantern.x, pt.y - lantern.y, pt.z - lantern.z) < lantern.r + pt.r + 6) {
-      const wasBurning = actor.onFire;
-      actor.ignite(iso, fx, audio, { silent: true });
+      const wasBurning = pt.fire;
+      actor.ignite(iso, fx, audio, { silent: true, ptIndex: i });
       if (!wasBurning || this.lanternFlare <= 0.1) {
         audio.playLanternFlare();
         this.triggerLanternHit(5.2);
@@ -306,10 +306,11 @@ export class StablesScene extends BaseIsoScene {
         pt.py = pt.y - (pt.y - pt.py) * drag;
         pt.pz = pt.z - (pt.z - pt.pz) * 0.90;
       }
+      if (i > 2 && pt.fire && actor.isLoosePoint(i)) actor.extinguishPiece(i);
       if (i <= 2) {
         const speed = Math.hypot(pt.x - pt.px, pt.y - pt.py, pt.z - pt.pz) / dt;
-        if (actor.onFire) {
-          actor.onFire = false;
+        if (pt.fire) {
+          actor.extinguishPiece(i);
           this.troughSplash = Math.max(this.troughSplash, 0.85);
           audio.playWaterSplash();
           fx.burstWater3D(pt.x, pt.y, trough.waterZ, 24);
@@ -337,10 +338,10 @@ export class StablesScene extends BaseIsoScene {
           pt.z >= 0 && pt.z <= bay.topZ + 22;
         if (!inBay) continue;
 
-        if (actor.onFire) {
+        if (pt.fire) {
           this.igniteHayBay(bay.id, bay, iso, fx, audio);
         } else if ((this.hayFire[bay.id] || 0) > 0) {
-          actor.ignite(iso, fx, audio);
+          actor.ignite(iso, fx, audio, { ptIndex: i });
         }
 
         const speed = Math.hypot(pt.x - pt.px, pt.y - pt.py, pt.z - pt.pz) / dt;
