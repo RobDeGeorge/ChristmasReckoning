@@ -11,6 +11,7 @@ import { Reindeer } from '../actors/reindeer.js';
 import { pick, rand } from '../actors/ragdoll.js';
 
 const MAX_STABLE_ACTORS = 16;
+const TROUGH_WOOD = { top: '#8c562c', left: '#704320', right: '#5c3619', innerLeft: '#784823', innerRight: '#63391b' };
 
 // Carrot heap layout: [dx, dy, dz, screenAngle (tip direction), length, colour index, flipped],
 // sorted so the back / bottom carrots are drawn first. Flipped carrots lie leaves-outward.
@@ -273,10 +274,10 @@ export class StablesScene extends BaseIsoScene {
     }
 
     // HAZARD 4: Electrified North Pole Light Poles (×2)
-    if (lightPoles && actor.shockCooldown <= 0) {
+    if (lightPoles && actor.canShockPoint(i)) {
       for (const pole of lightPoles) {
         if (Math.hypot(pt.x - pole.x, pt.y - pole.y) < pole.r + pt.r + 6 && pt.z >= 0 && pt.z <= pole.h) {
-          actor.shock(pole.x, pole.y, pole.centerZ, iso, fx, audio, onDeath, actor.held > 0, () => this.triggerPoleShock(pole.id));
+          actor.shock(pole.x, pole.y, pole.centerZ, iso, fx, audio, onDeath, actor.held > 0, () => this.triggerPoleShock(pole.id), i);
           break;
         }
       }
@@ -1450,9 +1451,8 @@ export class StablesScene extends BaseIsoScene {
     // Ground drop shadow
     this._poly(ctx, iso, [[x0 + 4, y0 + 4, 0], [x1 + 4, y0 + 4, 0], [x1 + 4, y1 + 4, 0], [x0 + 4, y1 + 4, 0]], 'rgba(42, 23, 16, 0.24)', null, 0);
 
-    // Back-left & back-right wooden trough rim walls (behind submerged actors!)
-    this._isoBox(ctx, iso, x0, y0, 0, x0 + rim, y1 - rim, topZ, { top: '#8c562c', left: '#704320', right: '#5c3619' }, 2.2);
-    this._isoBox(ctx, iso, x0, y0, 0, x1 - rim, y0 + rim, topZ, { top: '#965d31', left: '#784823', right: '#63391b' }, 2.2);
+    // Inside faces of the far walls + far half of the rim (behind submerged actors!)
+    this._drawBasinBack(ctx, iso, tr, rim, TROUGH_WOOD, 2.2);
 
     // Shimmering chilly blue water surface inside basin!
     const splashing = this.troughSplash > 0;
@@ -1481,18 +1481,15 @@ export class StablesScene extends BaseIsoScene {
   }
 
   _drawWaterTroughFrontLeft(ctx, iso, tr) {
-    const { x0, x1, y1, topZ } = tr;
-    const rim = 8;
     ctx.save();
-    this._isoBox(ctx, iso, x0, y1 - rim, 0, x1, y1, topZ, { top: '#8c562c', left: '#704320', right: '#5c3619' }, 2.4);
+    this._drawBasinFrontFace(ctx, iso, tr, TROUGH_WOOD, 'left', 2.4);
     ctx.restore();
   }
 
   _drawWaterTroughFrontRight(ctx, iso, tr) {
-    const { x1, y0, y1, topZ } = tr;
-    const rim = 8;
     ctx.save();
-    this._isoBox(ctx, iso, x1 - rim, y0, 0, x1, y1, topZ, { top: '#8c562c', left: '#704320', right: '#5c3619' }, 2.4);
+    this._drawBasinFrontFace(ctx, iso, tr, TROUGH_WOOD, 'right', 2.4);
+    this._drawBasinFrontRim(ctx, iso, tr, 8, TROUGH_WOOD, 2.4);
     ctx.restore();
   }
 

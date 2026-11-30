@@ -240,9 +240,9 @@ export class WorkshopScene extends BaseIsoScene {
     }
 
     // HAZARD 4: High-Voltage Electrified Christmas Tree
-    if (tree && actor.shockCooldown <= 0) {
+    if (tree && actor.canShockPoint(i)) {
       if (Math.hypot(pt.x - tree.x, pt.y - tree.y) < tree.r + pt.r + 6 && pt.z >= 0 && pt.z <= tree.h) {
-        actor.shock(tree.x, tree.y, tree.centerZ, iso, fx, audio, onDeath, actor.held > 0, () => this.triggerTreeShock());
+        actor.shock(tree.x, tree.y, tree.centerZ, iso, fx, audio, onDeath, actor.held > 0, () => this.triggerTreeShock(), i);
       }
     }
 
@@ -1046,16 +1046,35 @@ export class WorkshopScene extends BaseIsoScene {
     const jy = shocking ? (Math.random() - 0.5) * 3.0 : 0;
 
     ctx.save();
-    const outlet = isoToScreen(iso, 2, tree.y + 18, 22);
-    ctx.fillStyle = '#f4d39e'; ctx.strokeStyle = INK; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.roundRect(outlet.sx - 6, outlet.sy - 8, 12, 15, 3); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = INK;
-    ctx.fillRect(outlet.sx - 3, outlet.sy - 4, 2, 4);
-    ctx.fillRect(outlet.sx + 1, outlet.sy - 4, 2, 4);
-    ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(outlet.sx, outlet.sy + 2);
-    ctx.quadraticCurveTo((outlet.sx + base.sx) * 0.5 - 6, base.sy + 14, base.sx - 4, base.sy - 4);
-    ctx.stroke();
+    // Duplex wall outlet, drawn flat on the wall plane (x = 0) so it follows the wall's
+    // perspective: empty three-slot socket on top, the tree's plug seated in the bottom one.
+    const oy = tree.y + 18;
+    const oz = 25;
+    const wallRect = (ya, yb, za, zb, fill, lw) => this._poly(ctx, iso, [[0.5, ya, za], [0.5, yb, za], [0.5, yb, zb], [0.5, ya, zb]], fill, lw > 0 ? INK : null, lw);
+    wallRect(oy - 11, oy + 11, oz - 15, oz + 15, '#efe6d2', 2);
+    wallRect(oy - 7.5, oy + 7.5, oz + 2.5, oz + 12.5, '#fbf6ea', 1.1);
+    wallRect(oy - 7.5, oy + 7.5, oz - 12.5, oz - 2.5, '#fbf6ea', 1.1);
+    wallRect(oy + 2.3, oy + 4.3, oz + 6.6, oz + 11.2, INK, 0);      // neutral slot (the taller one)
+    wallRect(oy - 4.3, oy - 2.3, oz + 7.2, oz + 10.6, INK, 0);      // hot slot
+    this._poly(ctx, iso, [[0.5, oy - 1.5, oz + 3.4], [0.5, oy + 1.5, oz + 3.4], [0.5, oy + 1.5, oz + 5], [0.5, oy, oz + 6], [0.5, oy - 1.5, oz + 5]], INK, null, 0); // ground pin
+    const screw = isoToScreen(iso, 0.5, oy, oz);
+    ctx.fillStyle = '#a39b8a'; ctx.strokeStyle = INK; ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.arc(screw.sx, screw.sy, 1.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+    // Moulded plug body sticking out of the lower socket, with a strain-relief collar
+    this._isoBox(ctx, iso, 0.5, oy - 6, oz - 12, 9, oy + 6, oz - 3, { top: '#4d8f58', left: '#27552f', right: '#34703f' }, 1.8);
+    this._isoBox(ctx, iso, 9, oy - 2.6, oz - 9.6, 13, oy + 2.6, oz - 5.4, { top: '#3c7a47', left: '#1f4426', right: '#2a5c33' }, 1.4);
+
+    // Green light-string cord drooping from the plug to the tree stand
+    const cord0 = isoToScreen(iso, 13, oy, oz - 7.5);
+    const cord1 = isoToScreen(iso, 30, oy, oz - 10);
+    const traceCord = () => {
+      ctx.beginPath(); ctx.moveTo(cord0.sx, cord0.sy);
+      ctx.bezierCurveTo(cord1.sx, cord1.sy, (cord0.sx + base.sx) * 0.5 - 6, base.sy + 16, base.sx - 4, base.sy - 4);
+    };
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = INK; ctx.lineWidth = 4.4; traceCord(); ctx.stroke();
+    ctx.strokeStyle = '#2f6b3a'; ctx.lineWidth = 2; traceCord(); ctx.stroke();
 
     const tagP = isoToScreen(iso, tree.x + 28, tree.y + 24, 10);
     ctx.save();
@@ -1328,12 +1347,44 @@ export class WorkshopScene extends BaseIsoScene {
       ctx.restore();
     });
 
-    const sg = isoToScreen(iso, x1 - 4, y0 + 18, mantleTop + 12);
-    ctx.fillStyle = '#a8e0ff'; ctx.strokeStyle = INK; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(sg.sx, sg.sy, 10.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // Snow globe standing on the free end of the mantel shelf. Its round base is drawn as an
+    // isometric cylinder so it sits flat on the shelf in the same perspective as the mantel.
+    const sgBase = isoToScreen(iso, x1 - 6, y0 + 9, mantleTop);
+    const sgRx = 10 * Math.SQRT2 * iso.isoX;
+    const sgRy = 10 * Math.SQRT2 * iso.isoY;
+    const sgBaseH = 6;
+    const sgR = Math.max(8, sgRx * 1.22);
+    const sgCy = sgBase.sy - sgBaseH - sgR + 3.5;
+    ctx.lineJoin = 'round';
+    ctx.fillStyle = 'rgba(42, 23, 16, 0.28)';
+    ctx.beginPath(); ctx.ellipse(sgBase.sx - 2, sgBase.sy + 1, sgRx * 1.25, sgRy * 1.25, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#b82a23'; ctx.strokeStyle = INK; ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(sgBase.sx - sgRx, sgBase.sy - sgBaseH);
+    ctx.lineTo(sgBase.sx - sgRx, sgBase.sy);
+    ctx.ellipse(sgBase.sx, sgBase.sy, sgRx, sgRy, 0, Math.PI, 0, true);
+    ctx.lineTo(sgBase.sx + sgRx, sgBase.sy - sgBaseH);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
     ctx.fillStyle = '#d9382e';
-    ctx.fillRect(sg.sx - 8.5, sg.sy + 6.5, 17, 5);
-    ctx.strokeRect(sg.sx - 8.5, sg.sy + 6.5, 17, 5);
+    ctx.beginPath(); ctx.ellipse(sgBase.sx, sgBase.sy - sgBaseH, sgRx, sgRy, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // Glass dome with a little snowy scene inside
+    ctx.fillStyle = '#a8e0ff';
+    ctx.beginPath(); ctx.arc(sgBase.sx, sgCy, sgR, 0, Math.PI * 2); ctx.fill();
+    ctx.save();
+    ctx.beginPath(); ctx.arc(sgBase.sx, sgCy, sgR, 0, Math.PI * 2); ctx.clip();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.ellipse(sgBase.sx, sgCy + sgR, sgR * 1.1, sgR * 0.62, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#2f8a42';
+    ctx.beginPath();
+    ctx.moveTo(sgBase.sx, sgCy - sgR * 0.5);
+    ctx.lineTo(sgBase.sx + sgR * 0.36, sgCy + sgR * 0.46);
+    ctx.lineTo(sgBase.sx - sgR * 0.36, sgCy + sgR * 0.46);
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = INK; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(sgBase.sx, sgCy, sgR, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)'; ctx.lineWidth = 1.6; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.arc(sgBase.sx, sgCy, sgR * 0.68, Math.PI * 1.08, Math.PI * 1.42); ctx.stroke();
     ctx.restore();
   }
 

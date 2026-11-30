@@ -615,12 +615,14 @@ export class Reindeer extends RagdollActor {
     const hip = P[2];
     const chest = P[1];
     const overFloor = this.isOverFloor(iso);
-    const shocking = this.shockTimer > 0;
+    const shk = this._shockFlags();
+    const shocking = !!shk;
+    const partialShock = shocking && shk.includes(false);
     const xray = shocking && Math.floor(time * 22) % 2 === 0;
 
-    const scr = P.map((pt) => {
+    const scr = P.map((pt, i) => {
       const sp = isoToScreen(iso, pt.x, pt.y, pt.z);
-      if (shocking) {
+      if (shocking && shk[i]) {
         sp.sx += (Math.random() - 0.5) * 5.8;
         sp.sy += (Math.random() - 0.5) * 4.8;
       }
@@ -645,18 +647,22 @@ export class Reindeer extends RagdollActor {
     }
 
     // ---- Quadruped Cartoon X-Ray Skeleton Electrocution Flash (with Glowing Antlers!) ----
-    if (xray) {
-      const cx = (scr[1].sx + scr[2].sx) * 0.5;
-      const cy = (scr[1].sy + scr[2].sy) * 0.5;
-      const aura = ctx.createRadialGradient(cx, cy, 8, cx, cy, 68 * s);
+    // `only` limits the skeleton to the live points; null draws the whole reindeer.
+    const drawXray = (only) => {
+      const on = (i) => !only || only[i];
+      const mid = on(2) ? null : this._shockCentre(scr, only);
+      const cx = mid ? mid.sx : (scr[1].sx + scr[2].sx) * 0.5;
+      const cy = mid ? mid.sy : (scr[1].sy + scr[2].sy) * 0.5;
+      const auraR = (mid ? 34 : 68) * s;
+      const aura = ctx.createRadialGradient(cx, cy, auraR * 0.12, cx, cy, auraR);
       aura.addColorStop(0, 'rgba(94, 242, 255, 0.85)');
       aura.addColorStop(0.6, 'rgba(56, 217, 255, 0.35)');
       aura.addColorStop(1, 'rgba(56, 217, 255, 0)');
       ctx.fillStyle = aura;
-      ctx.beginPath(); ctx.arc(cx, cy, 68 * s, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(cx, cy, auraR, 0, Math.PI * 2); ctx.fill();
 
       for (const bone of S) {
-        if (bone.soft) continue;
+        if (bone.soft || !on(bone.b)) continue;
         const a = scr[bone.a], b = scr[bone.b];
         const w = bone.kind === 'spine' ? 18 * s : (bone.kind === 'lAntler' || bone.kind === 'rAntler') ? 5.5 * s : 7 * s;
         ctx.lineCap = 'round';
@@ -668,37 +674,44 @@ export class Reindeer extends RagdollActor {
       }
 
       // Quadruped ribcage between chest & rump
-      const sChest = scr[S[1].b], sRump = scr[S[1].a];
-      const ang = Math.atan2(sChest.sy - sRump.sy, sChest.sx - sRump.sx);
-      const len = Math.hypot(sChest.sx - sRump.sx, sChest.sy - sRump.sy);
-      ctx.save();
-      ctx.translate(sRump.sx, sRump.sy);
-      ctx.rotate(ang);
-      ctx.fillStyle = '#0d1b2a';
-      ctx.beginPath(); ctx.roundRect(-8 * s, -15 * s, len + 16 * s, 30 * s, 12 * s); ctx.fill();
-      ctx.strokeStyle = '#f2ffff'; ctx.lineWidth = 2.6 * s; ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(0, -4 * s); ctx.lineTo(len, -4 * s);
-      for (const f of [0.22, 0.42, 0.62, 0.82]) {
-        const rx = len * f;
-        ctx.moveTo(rx, -9 * s); ctx.quadraticCurveTo(rx + 2 * s, 0, rx, 9 * s);
+      if (on(S[1].b)) {
+        const sChest = scr[S[1].b], sRump = scr[S[1].a];
+        const ang = Math.atan2(sChest.sy - sRump.sy, sChest.sx - sRump.sx);
+        const len = Math.hypot(sChest.sx - sRump.sx, sChest.sy - sRump.sy);
+        ctx.save();
+        ctx.translate(sRump.sx, sRump.sy);
+        ctx.rotate(ang);
+        ctx.fillStyle = '#0d1b2a';
+        ctx.beginPath(); ctx.roundRect(-8 * s, -15 * s, len + 16 * s, 30 * s, 12 * s); ctx.fill();
+        ctx.strokeStyle = '#f2ffff'; ctx.lineWidth = 2.6 * s; ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(0, -4 * s); ctx.lineTo(len, -4 * s);
+        for (const f of [0.22, 0.42, 0.62, 0.82]) {
+          const rx = len * f;
+          ctx.moveTo(rx, -9 * s); ctx.quadraticCurveTo(rx + 2 * s, 0, rx, 9 * s);
+        }
+        ctx.stroke();
+        ctx.restore();
       }
-      ctx.stroke();
-      ctx.restore();
 
       // Glowing deer skull
-      const hp = scr[0];
-      ctx.save();
-      ctx.translate(hp.sx, hp.sy);
-      ctx.fillStyle = '#0d1b2a'; ctx.strokeStyle = '#5ef2ff'; ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.ellipse(0, 0, 17 * s, 13 * s, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#f2ffff';
-      ctx.beginPath(); ctx.ellipse(0, -1 * s, 12 * s, 9 * s, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#0d1b2a';
-      ctx.beginPath(); ctx.arc(-4.5 * s, -2 * s, 3 * s, 0, Math.PI * 2); ctx.arc(4.5 * s, -2 * s, 3 * s, 0, Math.PI * 2); ctx.fill();
-      ctx.restore();
+      if (on(0)) {
+        const hp = scr[0];
+        ctx.save();
+        ctx.translate(hp.sx, hp.sy);
+        ctx.fillStyle = '#0d1b2a'; ctx.strokeStyle = '#5ef2ff'; ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.ellipse(0, 0, 17 * s, 13 * s, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#f2ffff';
+        ctx.beginPath(); ctx.ellipse(0, -1 * s, 12 * s, 9 * s, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#0d1b2a';
+        ctx.beginPath(); ctx.arc(-4.5 * s, -2 * s, 3 * s, 0, Math.PI * 2); ctx.arc(4.5 * s, -2 * s, 3 * s, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+    };
 
-      this._drawElectricArcs(ctx, scr, s);
+    if (xray && !partialShock) {
+      drawXray(null);
+      this._drawElectricArcs(ctx, scr, s, shk);
       ctx.restore();
       return;
     }
@@ -1149,7 +1162,8 @@ export class Reindeer extends RagdollActor {
     ctx.restore();
 
     if (shocking) {
-      this._drawElectricArcs(ctx, scr, s);
+      if (xray) drawXray(shk);
+      this._drawElectricArcs(ctx, scr, s, shk);
     }
 
     ctx.restore();

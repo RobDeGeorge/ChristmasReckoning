@@ -311,6 +311,53 @@ export class BaseIsoScene {
     ], colors.top, INK, lw);
   }
 
+  // ---- Open-top rectangular basin (water trough, cocoa vat) ----
+  // Drawn as one hollow box rather than four overlapping wall boxes, so every corner closes
+  // cleanly: full-width outer faces, a single mitred rim, and the two inner faces you can see.
+  // It is split into a back half (behind anything sitting in the basin) and front pieces.
+  // col = { top, left, right, innerLeft, innerRight }
+  _drawBasinBack(ctx, iso, b, rim, col, lw = 2.2) {
+    const { x0, x1, y0, y1, topZ } = b;
+    const zf = b.floorZ ?? 0;
+    const ix0 = x0 + rim, ix1 = x1 - rim, iy0 = y0 + rim, iy1 = y1 - rim;
+    this._poly(ctx, iso, [[ix0, iy0, zf], [ix1, iy0, zf], [ix1, iy0, topZ], [ix0, iy0, topZ]], col.innerLeft, INK, lw);
+    this._poly(ctx, iso, [[ix0, iy0, zf], [ix0, iy1, zf], [ix0, iy1, topZ], [ix0, iy0, topZ]], col.innerRight, INK, lw);
+    this._poly(ctx, iso, [
+      [x0, y1, topZ], [x0, y0, topZ], [x1, y0, topZ],
+      [ix1, iy0, topZ], [ix0, iy0, topZ], [ix0, iy1, topZ],
+    ], col.top, INK, lw);
+    this._basinMitre(ctx, iso, x0, y0, ix0, iy0, topZ, lw);
+  }
+
+  // side: 'left' = the outer face along y1, 'right' = the outer face along x1
+  _drawBasinFrontFace(ctx, iso, b, col, side, lw = 2.4) {
+    const { x0, x1, y0, y1, topZ } = b;
+    if (side === 'left') {
+      this._poly(ctx, iso, [[x0, y1, 0], [x1, y1, 0], [x1, y1, topZ], [x0, y1, topZ]], col.left, INK, lw);
+    } else {
+      this._poly(ctx, iso, [[x1, y0, 0], [x1, y1, 0], [x1, y1, topZ], [x1, y0, topZ]], col.right, INK, lw);
+    }
+  }
+
+  _drawBasinFrontRim(ctx, iso, b, rim, col, lw = 2.4) {
+    const { x0, x1, y0, y1, topZ } = b;
+    const ix0 = x0 + rim, ix1 = x1 - rim, iy0 = y0 + rim, iy1 = y1 - rim;
+    this._poly(ctx, iso, [
+      [x0, y1, topZ], [x1, y1, topZ], [x1, y0, topZ],
+      [ix1, iy0, topZ], [ix1, iy1, topZ], [ix0, iy1, topZ],
+    ], col.top, INK, lw);
+    this._basinMitre(ctx, iso, x1, y1, ix1, iy1, topZ, lw);
+  }
+
+  _basinMitre(ctx, iso, ax, ay, bx, by, z, lw) {
+    const a = isoToScreen(iso, ax, ay, z);
+    const b = isoToScreen(iso, bx, by, z);
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = lw * 0.7;
+    ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke();
+  }
+
   _tracePoly(ctx, iso, pts) {
     for (let i = 0; i < pts.length; i++) {
       const p = isoToScreen(iso, pts[i][0], pts[i][1], pts[i][2] || 0);

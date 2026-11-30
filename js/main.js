@@ -141,18 +141,36 @@ function syncHudLabels() {
   const narrow = window.innerWidth <= 840;
   const nextSpec = getNextSceneSpec();
 
+  // Each label reserves room for every text it can ever show (all scenes, both toggle states),
+  // so the buttons keep one size and never shift when the wording changes.
+  const setLabel = (btn, text, allTexts) => {
+    const label = btn.querySelector('.btn-label');
+    label.textContent = text;
+    label.dataset.sizer = [...new Set(allTexts)].join('\n');
+  };
+  const scenes = [...sceneStates.values()].map((st) => st.scene);
+  if (!scenes.includes(scene)) scenes.push(scene);
+
   if (btnScene) {
-    btnScene.querySelector('.btn-label').textContent = narrow ? nextSpec.shortName : nextSpec.shortName;
+    setLabel(btnScene, nextSpec.shortName, SCENE_CATALOG.map((spec) => spec.shortName));
     btnScene.title = `Visit ${nextSpec.name}`;
   }
-  btnSpawn.querySelector('.btn-label').textContent = narrow ? scene.spawnLabelShort : scene.spawnLabel;
+  setLabel(
+    btnSpawn,
+    narrow ? scene.spawnLabelShort : scene.spawnLabel,
+    scenes.map((sc) => (narrow ? sc.spawnLabelShort : sc.spawnLabel)),
+  );
   btnSpawn.title = scene.spawnLabel;
-  btnMusic.querySelector('.btn-label').textContent = narrow
-    ? 'Tune'
-    : (audio.musicEnabled ? 'Tune: On' : 'Tune: Off');
-  btnSfx.querySelector('.btn-label').textContent = narrow
-    ? (audio.sfxEnabled ? 'SFX' : 'Muted')
-    : (audio.sfxEnabled ? 'SFX: On' : 'SFX: Off');
+  setLabel(
+    btnMusic,
+    narrow ? 'Tune' : (audio.musicEnabled ? 'Tune: On' : 'Tune: Off'),
+    narrow ? ['Tune'] : ['Tune: On', 'Tune: Off'],
+  );
+  setLabel(
+    btnSfx,
+    narrow ? (audio.sfxEnabled ? 'SFX' : 'Muted') : (audio.sfxEnabled ? 'SFX: On' : 'SFX: Off'),
+    narrow ? ['SFX', 'Muted'] : ['SFX: On', 'SFX: Off'],
+  );
 
   if (hintEl && !hasEverGrabbed) {
     hintEl.textContent = scene.hintText;
@@ -1345,7 +1363,11 @@ window.__WORKSHOP__ = {
         e.shockTimer = 0;
         e.fear = 0;
         e.hp = Math.max(e.hp, e.maxHp);
-        for (const pt of e.p) pt.bleedTimer = 0;
+        for (const pt of e.p) {
+          pt.bleedTimer = 0;
+          pt.shock = 0;
+          pt.shockCd = 0;
+        }
         if (e.state === 'rag' && e.held === 0) {
           e.state = 'walk';
           e.x = 260; e.y = 260;

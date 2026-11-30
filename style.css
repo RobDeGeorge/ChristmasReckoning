@@ -107,6 +107,21 @@ html, body {
   display: block;
 }
 
+/* Fixed-size labels: an invisible, zero-height copy of every text the label can show sits
+   under it and sets the width, so a button never resizes when its wording changes. */
+.btn-label {
+  display: inline-grid;
+  justify-items: center;
+}
+
+.btn-label::after {
+  content: attr(data-sizer);
+  white-space: pre;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+
 .hint {
   position: fixed;
   left: max(20px, env(safe-area-inset-left));
@@ -185,6 +200,11 @@ body.counter-only .hint {
     height: 16px;
   }
 
+  /* Buttons already share the row equally here, so the width reservation is not needed */
+  .btn-label::after {
+    display: none;
+  }
+
   .hint {
     left: 50%;
     bottom: calc(60px + env(safe-area-inset-bottom));
@@ -260,6 +280,10 @@ body.counter-only .hint {
   .btn-svg {
     width: 14px;
     height: 14px;
+  }
+
+  .btn-label::after {
+    display: block;
   }
 
   .hint {

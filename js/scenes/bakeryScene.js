@@ -12,6 +12,7 @@ import { Gingerbread } from '../actors/gingerbread.js';
 import { pick, rand } from '../actors/ragdoll.js';
 
 const MAX_BAKERY_ACTORS = 16;
+const VAT_COPPER = { top: '#f29f60', left: '#cf7438', right: '#ad5824', innerLeft: '#b55f2e', innerRight: '#9a4c22' };
 
 export class BakeryScene extends BaseIsoScene {
   constructor() {
@@ -1368,13 +1369,8 @@ export class BakeryScene extends BaseIsoScene {
     ctx.fillStyle = 'rgba(255, 118, 32, 0.24)';
     ctx.beginPath(); ctx.ellipse(glow.sx, glow.sy + 6, 56, 26, 0, 0, Math.PI * 2); ctx.fill();
 
-    // Back copper walls
-    this._isoBox(ctx, iso, vat.x0, vat.y0, 0, vat.x1, vat.y0 + rim, vat.topZ, {
-      top: '#e08b4f', left: '#b55f2e', right: '#9a4c22',
-    }, 2.4);
-    this._isoBox(ctx, iso, vat.x0, vat.y0, 0, vat.x0 + rim, vat.y1, vat.topZ, {
-      top: '#e08b4f', left: '#b55f2e', right: '#9a4c22',
-    }, 2.4);
+    // Inside faces of the far copper walls + far half of the rim
+    this._drawBasinBack(ctx, iso, vat, rim, VAT_COPPER, 2.4);
 
     // Rich steaming Hot Chocolate liquid surface!
     const slosh = this.cocoaSplash > 0 ? Math.sin(time * 28) * 3.5 * this.cocoaSplash : 0;
@@ -1411,10 +1407,7 @@ export class BakeryScene extends BaseIsoScene {
   }
 
   _drawCocoaVatFrontLeft(ctx, iso, vat) {
-    const rim = 9;
-    this._isoBox(ctx, iso, vat.x0, vat.y1 - rim, 0, vat.x1 - rim, vat.y1, vat.topZ, {
-      top: '#f29f60', left: '#cf7438', right: '#ad5824',
-    }, 2.4);
+    this._drawBasinFrontFace(ctx, iso, vat, VAT_COPPER, 'left', 2.4);
     const pl = isoToScreen(iso, vat.centerX - 4, vat.y1 + 1, 20);
     ctx.save();
     ctx.translate(pl.sx, pl.sy);
@@ -1427,10 +1420,8 @@ export class BakeryScene extends BaseIsoScene {
   }
 
   _drawCocoaVatFrontRight(ctx, iso, vat) {
-    const rim = 9;
-    this._isoBox(ctx, iso, vat.x1 - rim, vat.y0, 0, vat.x1, vat.y1, vat.topZ, {
-      top: '#f29f60', left: '#cf7438', right: '#ad5824',
-    }, 2.4);
+    this._drawBasinFrontFace(ctx, iso, vat, VAT_COPPER, 'right', 2.4);
+    this._drawBasinFrontRim(ctx, iso, vat, 9, VAT_COPPER, 2.4);
   }
 
   _drawCoolingRack(ctx, iso, rack) {

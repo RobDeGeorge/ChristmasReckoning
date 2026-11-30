@@ -1438,44 +1438,50 @@ export class Penguin extends RagdollActor {
   }
 
   // Classic cartoon X-ray skeleton flash while being electrocuted.
-  _renderXray(ctx, scr, s, connected) {
+  // `only` limits the skeleton to the live points; null draws the whole (still attached) penguin.
+  _renderXray(ctx, scr, s, connected, only = null) {
     const S = this.s;
-    const c0 = scr[1];
-    const aura = ctx.createRadialGradient(c0.sx, c0.sy, 5, c0.sx, c0.sy, 46 * s);
+    const bodyOn = !only || only[S[1].b];
+    const c0 = bodyOn ? scr[1] : this._shockCentre(scr, only);
+    const auraR = (bodyOn ? 46 : 28) * s;
+    const aura = ctx.createRadialGradient(c0.sx, c0.sy, auraR * 0.11, c0.sx, c0.sy, auraR);
     aura.addColorStop(0, 'rgba(94, 242, 255, 0.85)');
     aura.addColorStop(0.6, 'rgba(56, 217, 255, 0.35)');
     aura.addColorStop(1, 'rgba(56, 217, 255, 0)');
     ctx.fillStyle = aura;
-    ctx.beginPath(); ctx.arc(c0.sx, c0.sy, 46 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(c0.sx, c0.sy, auraR, 0, Math.PI * 2); ctx.fill();
 
-    const nk = scr[S[1].b];
-    const hp = scr[S[1].a];
-    const tl = clamp(Math.hypot(hp.sx - nk.sx, hp.sy - nk.sy), 12 * s, 23 * s);
-    ctx.save();
-    ctx.translate(nk.sx, nk.sy);
-    ctx.rotate(Math.atan2(hp.sy - nk.sy, hp.sx - nk.sx) - Math.PI * 0.5);
-    this._bodyPath(ctx, tl, s);
-    ctx.fillStyle = '#0d1b2a';
-    ctx.fill();
-    ctx.strokeStyle = '#5ef2ff';
-    ctx.lineWidth = 2.2;
-    ctx.stroke();
-    ctx.strokeStyle = '#f2ffff';
-    ctx.lineWidth = 2.3 * s;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(0, -3 * s); ctx.lineTo(0, tl + 4 * s);
-    for (const frac of [0.2, 0.5, 0.8]) {
-      const ry = tl * frac + 1 * s;
-      ctx.moveTo(-8.5 * s, ry); ctx.quadraticCurveTo(0, ry - 2.4 * s, 8.5 * s, ry);
+    if (bodyOn) {
+      const nk = scr[S[1].b];
+      const hp = scr[S[1].a];
+      const tl = clamp(Math.hypot(hp.sx - nk.sx, hp.sy - nk.sy), 12 * s, 23 * s);
+      ctx.save();
+      ctx.translate(nk.sx, nk.sy);
+      ctx.rotate(Math.atan2(hp.sy - nk.sy, hp.sx - nk.sx) - Math.PI * 0.5);
+      this._bodyPath(ctx, tl, s);
+      ctx.fillStyle = '#0d1b2a';
+      ctx.fill();
+      ctx.strokeStyle = '#5ef2ff';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+      ctx.strokeStyle = '#f2ffff';
+      ctx.lineWidth = 2.3 * s;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(0, -3 * s); ctx.lineTo(0, tl + 4 * s);
+      for (const frac of [0.2, 0.5, 0.8]) {
+        const ry = tl * frac + 1 * s;
+        ctx.moveTo(-8.5 * s, ry); ctx.quadraticCurveTo(0, ry - 2.4 * s, 8.5 * s, ry);
+      }
+      ctx.stroke();
+      ctx.restore();
     }
-    ctx.stroke();
-    ctx.restore();
 
     ctx.lineCap = 'round';
     for (let i = 2; i < S.length; i++) {
       const bone = S[i];
-      if (bone.soft || bone.cut || !connected.has(bone.a) || !connected.has(bone.b)) continue;
+      if (bone.soft) continue;
+      if (only ? !only[bone.b] : (bone.cut || !connected.has(bone.a) || !connected.has(bone.b))) continue;
       const a = scr[bone.a];
       const b = scr[bone.b];
       ctx.strokeStyle = '#0d1b2a';
@@ -1486,7 +1492,7 @@ export class Penguin extends RagdollActor {
       ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke();
     }
 
-    if (connected.has(0) && !S[0].cut) {
+    if (only ? only[0] : (connected.has(0) && !S[0].cut)) {
       const h = scr[0];
       const n = scr[S[0].a];
       ctx.save();
@@ -1518,13 +1524,15 @@ export class Penguin extends RagdollActor {
     const S = this.s;
     const s = this.scale;
     const c = this._cols();
-    const shocking = this.shockTimer > 0;
+    const shk = this._shockFlags();
+    const shocking = !!shk;
+    const partialShock = shocking && shk.includes(false);
     const xray = shocking && Math.floor(time * 22) % 2 === 0;
     const overFloor = this.isOverFloor(iso);
 
-    const scr = P.map((pt) => {
+    const scr = P.map((pt, i) => {
       const sp = isoToScreen(iso, pt.x, pt.y, pt.z);
-      if (shocking) {
+      if (shocking && shk[i]) {
         sp.sx += (Math.random() - 0.5) * 4.6;
         sp.sy += (Math.random() - 0.5) * 4.0;
       }
@@ -1592,9 +1600,9 @@ export class Penguin extends RagdollActor {
       ctx.translate(-mid.sx, -mid.sy);
     }
 
-    if (xray) {
+    if (xray && !partialShock) {
       this._renderXray(ctx, scr, s, connected);
-      this._drawElectricArcs(ctx, scr, s);
+      this._drawElectricArcs(ctx, scr, s, shk);
       ctx.restore();
       return;
     }
@@ -1682,7 +1690,10 @@ export class Penguin extends RagdollActor {
       }
     }
 
-    if (shocking) this._drawElectricArcs(ctx, scr, s);
+    if (shocking) {
+      if (xray) this._renderXray(ctx, scr, s, connected, shk);
+      this._drawElectricArcs(ctx, scr, s, shk);
+    }
 
     ctx.restore();
   }

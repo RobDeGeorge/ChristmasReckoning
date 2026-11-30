@@ -1348,12 +1348,15 @@ export class Elf extends RagdollActor {
     const burn = this.burnAmount;
     const hip = P[2];
     const overFloor = this.isOverFloor(iso);
-    const shocking = this.shockTimer > 0;
+    const shk = this._shockFlags();
+    const shocking = !!shk;
+    // Only part of the elf is live when a severed piece is shocked on its own (or vice versa).
+    const partialShock = shocking && shk.includes(false);
     const xray = shocking && Math.floor(time * 22) % 2 === 0;
 
-    const scr = P.map((pt) => {
+    const scr = P.map((pt, i) => {
       const sp = isoToScreen(iso, pt.x, pt.y, pt.z);
-      if (shocking) {
+      if (shocking && shk[i]) {
         sp.sx += (Math.random() - 0.5) * 5.2;
         sp.sy += (Math.random() - 0.5) * 4.4;
       }
@@ -1378,15 +1381,18 @@ export class Elf extends RagdollActor {
     }
 
     // Classic Cartoon X-Ray Skeleton Electrocution Flash!
-    if (xray) {
-      const c = scr[2];
-      const aura = ctx.createRadialGradient(c.sx, c.sy - 14 * s, 6, c.sx, c.sy - 14 * s, 54 * s);
+    // `only` limits the skeleton to the live points; null draws the whole elf.
+    const drawXray = (only) => {
+      const on = (i) => !only || only[i];
+      const c = on(2) ? { sx: scr[2].sx, sy: scr[2].sy - 14 * s } : this._shockCentre(scr, only);
+      const auraR = (on(2) ? 54 : 30) * s;
+      const aura = ctx.createRadialGradient(c.sx, c.sy, auraR * 0.11, c.sx, c.sy, auraR);
       aura.addColorStop(0, 'rgba(94, 242, 255, 0.85)');
       aura.addColorStop(0.6, 'rgba(56, 217, 255, 0.35)');
       aura.addColorStop(1, 'rgba(56, 217, 255, 0)');
       ctx.fillStyle = aura;
       ctx.beginPath();
-      ctx.arc(c.sx, c.sy - 14 * s, 54 * s, 0, Math.PI * 2);
+      ctx.arc(c.sx, c.sy, auraR, 0, Math.PI * 2);
       ctx.fill();
 
       const drawXrayBone = (bone, w) => {
@@ -1401,62 +1407,69 @@ export class Elf extends RagdollActor {
         ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke();
       };
       for (const bone of S) {
-        if (bone.soft) continue;
+        if (bone.soft || !on(bone.b)) continue;
         drawXrayBone(bone, bone.kind === 'waist' ? 16 * s : 6.5 * s);
       }
 
-      const bottom = scr[S[1].a];
-      const top = scr[S[1].b];
-      const torsoAng = Math.atan2(bottom.sy - top.sy, bottom.sx - top.sx) - Math.PI * 0.5;
-      const torsoLen = Math.hypot(bottom.sx - top.sx, bottom.sy - top.sy);
-      ctx.save();
-      ctx.translate(top.sx, top.sy);
-      ctx.rotate(torsoAng);
-      ctx.fillStyle = '#0d1b2a';
-      ctx.beginPath();
-      ctx.roundRect(-12 * s, -1 * s, 24 * s, torsoLen + 3 * s, 6 * s);
-      ctx.fill();
-      ctx.strokeStyle = '#f2ffff';
-      ctx.lineWidth = 2.6 * s;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(0, 1 * s); ctx.lineTo(0, torsoLen);
-      for (const frac of [0.24, 0.48, 0.72]) {
-        const ry = torsoLen * frac;
-        ctx.moveTo(-7.5 * s, ry); ctx.quadraticCurveTo(0, ry - 2.2 * s, 7.5 * s, ry);
+      if (on(S[1].b)) {
+        const bottom = scr[S[1].a];
+        const top = scr[S[1].b];
+        const torsoAng = Math.atan2(bottom.sy - top.sy, bottom.sx - top.sx) - Math.PI * 0.5;
+        const torsoLen = Math.hypot(bottom.sx - top.sx, bottom.sy - top.sy);
+        ctx.save();
+        ctx.translate(top.sx, top.sy);
+        ctx.rotate(torsoAng);
+        ctx.fillStyle = '#0d1b2a';
+        ctx.beginPath();
+        ctx.roundRect(-12 * s, -1 * s, 24 * s, torsoLen + 3 * s, 6 * s);
+        ctx.fill();
+        ctx.strokeStyle = '#f2ffff';
+        ctx.lineWidth = 2.6 * s;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(0, 1 * s); ctx.lineTo(0, torsoLen);
+        for (const frac of [0.24, 0.48, 0.72]) {
+          const ry = torsoLen * frac;
+          ctx.moveTo(-7.5 * s, ry); ctx.quadraticCurveTo(0, ry - 2.2 * s, 7.5 * s, ry);
+        }
+        ctx.stroke();
+        ctx.restore();
       }
-      ctx.stroke();
-      ctx.restore();
 
-      const hp = scr[0];
-      const nk = scr[S[0].a];
-      const headAng = Math.atan2(hp.sy - nk.sy, hp.sx - nk.sx) + Math.PI * 0.5;
-      ctx.save();
-      ctx.translate(hp.sx, hp.sy);
-      ctx.rotate(headAng);
-      ctx.fillStyle = '#0d1b2a';
-      ctx.strokeStyle = '#5ef2ff';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.arc(0, 0, 15.5 * s, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#f2ffff';
-      ctx.beginPath(); ctx.arc(0, -1 * s, 11.2 * s, 0, Math.PI * 2); ctx.fill();
-      ctx.fillRect(-6.5 * s, 5 * s, 13 * s, 6.5 * s);
-      ctx.fillStyle = '#0d1b2a';
-      ctx.beginPath();
-      ctx.arc(-4.2 * s, -1.5 * s, 3.1 * s, 0, Math.PI * 2);
-      ctx.arc(4.2 * s, -1.5 * s, 3.1 * s, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#0d1b2a';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(-5.5 * s, 8.2 * s); ctx.lineTo(5.5 * s, 8.2 * s);
-      for (const tx of [-3, 0, 3]) {
-        ctx.moveTo(tx * s, 5.5 * s); ctx.lineTo(tx * s, 11 * s);
+      if (on(0)) {
+        const hp = scr[0];
+        const nk = scr[S[0].a];
+        const headAng = Math.atan2(hp.sy - nk.sy, hp.sx - nk.sx) + Math.PI * 0.5;
+        ctx.save();
+        ctx.translate(hp.sx, hp.sy);
+        ctx.rotate(headAng);
+        ctx.fillStyle = '#0d1b2a';
+        ctx.strokeStyle = '#5ef2ff';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.arc(0, 0, 15.5 * s, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#f2ffff';
+        ctx.beginPath(); ctx.arc(0, -1 * s, 11.2 * s, 0, Math.PI * 2); ctx.fill();
+        ctx.fillRect(-6.5 * s, 5 * s, 13 * s, 6.5 * s);
+        ctx.fillStyle = '#0d1b2a';
+        ctx.beginPath();
+        ctx.arc(-4.2 * s, -1.5 * s, 3.1 * s, 0, Math.PI * 2);
+        ctx.arc(4.2 * s, -1.5 * s, 3.1 * s, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#0d1b2a';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(-5.5 * s, 8.2 * s); ctx.lineTo(5.5 * s, 8.2 * s);
+        for (const tx of [-3, 0, 3]) {
+          ctx.moveTo(tx * s, 5.5 * s); ctx.lineTo(tx * s, 11 * s);
+        }
+        ctx.stroke();
+        ctx.restore();
       }
-      ctx.stroke();
-      ctx.restore();
+    };
 
-      this._drawElectricArcs(ctx, scr, s);
+    if (xray && !partialShock) {
+      drawXray(null);
+      this._drawElectricArcs(ctx, scr, s, shk);
       ctx.restore();
       return;
     }
@@ -2184,7 +2197,8 @@ export class Elf extends RagdollActor {
     }
 
     if (shocking) {
-      this._drawElectricArcs(ctx, scr, s);
+      if (xray) drawXray(shk);
+      this._drawElectricArcs(ctx, scr, s, shk);
     }
 
     ctx.restore();

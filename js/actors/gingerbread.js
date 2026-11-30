@@ -824,14 +824,16 @@ export class Gingerbread extends RagdollActor {
     const connected = this.bleed > 0 ? this._getConnectedSet() : null;
     const has = (pi) => !connected || connected.has(pi);
 
-    const shocking = this.shockTimer > 0;
+    const shk = this._shockFlags();
+    const shocking = !!shk;
+    const partialShock = shocking && shk.includes(false);
     const shockXray = shocking && Math.floor(time * 28) % 2 === 0;
     const jitterX = shocking ? (Math.random() - 0.5) * 4.5 * s : 0;
     const jitterY = shocking ? (Math.random() - 0.5) * 4.5 * s : 0;
 
-    const scr = P.map((pt) => {
+    const scr = P.map((pt, i) => {
       const sp = isoToScreen(iso, pt.x, pt.y, pt.z);
-      return { sx: sp.sx + jitterX, sy: sp.sy + jitterY };
+      return shocking && shk[i] ? { sx: sp.sx + jitterX, sy: sp.sy + jitterY } : { sx: sp.sx, sy: sp.sy };
     });
 
     ctx.save();
@@ -848,23 +850,29 @@ export class Gingerbread extends RagdollActor {
       ctx.fill();
     }
 
-    if (shockXray) {
+    // `only` limits the skeleton to the live points; null draws the whole cookie.
+    const drawXray = (only) => {
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       for (const bone of S) {
-        if (bone.soft || bone.cut) continue;
+        if (bone.soft || (only ? !only[bone.b] : bone.cut)) continue;
         const a = scr[bone.a], b = scr[bone.b];
         ctx.strokeStyle = '#0e1929'; ctx.lineWidth = 10 * s;
         ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke();
         ctx.strokeStyle = '#e8fbff'; ctx.lineWidth = 3.5 * s;
         ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke();
       }
+      if (only && !only[0]) return;
       const hp = scr[0];
       ctx.fillStyle = '#0e1929'; ctx.strokeStyle = '#5ef2ff'; ctx.lineWidth = 2.6;
       ctx.beginPath(); ctx.arc(hp.sx, hp.sy, 13.5 * s, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       ctx.fillStyle = '#e8fbff';
       ctx.beginPath(); ctx.arc(hp.sx - 4.5 * s, hp.sy - 1 * s, 2.5 * s, 0, Math.PI * 2); ctx.arc(hp.sx + 4.5 * s, hp.sy - 1 * s, 2.5 * s, 0, Math.PI * 2); ctx.fill();
-      this._drawElectricArcs(ctx, scr, s);
+    };
+
+    if (shockXray && !partialShock) {
+      drawXray(null);
+      this._drawElectricArcs(ctx, scr, s, shk);
       ctx.restore();
       return;
     }
@@ -997,7 +1005,8 @@ export class Gingerbread extends RagdollActor {
     }
 
     if (shocking) {
-      this._drawElectricArcs(ctx, scr, s);
+      if (shockXray) drawXray(shk);
+      this._drawElectricArcs(ctx, scr, s, shk);
     }
 
     ctx.restore();

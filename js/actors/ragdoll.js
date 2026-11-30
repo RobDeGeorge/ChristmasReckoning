@@ -186,6 +186,8 @@ export class RagdollActor {
         pin: false,
         impaledOn: null,
         bleedTimer: 0,
+        shock: 0,
+        shockCd: 0,
       });
       this.tp.push([0, 0, 0]);
     }
@@ -270,6 +272,53 @@ export class RagdollActor {
 
   getElectricArcPairs() {
     return [[0, 4], [0, 6], [2, 8], [2, 10]];
+  }
+
+  // Every point still physically joined to ptIndex. A severed bone keeps its far half tied to
+  // the new stump point, so a torn-off head or limb forms its own piece, separate from the body.
+  _shockComponent(ptIndex) {
+    const seen = new Set([ptIndex]);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const bone of this.s) {
+        if (bone.soft) continue;
+        const hasA = seen.has(bone.a);
+        if (hasA === seen.has(bone.b)) continue;
+        seen.add(hasA ? bone.b : bone.a);
+        changed = true;
+      }
+    }
+    return seen;
+  }
+
+  canShockPoint(ptIndex) {
+    const pt = this.p[ptIndex];
+    return !!pt && !(pt.shockCd > 0);
+  }
+
+  // Per-point "is being electrocuted" flags for rendering, or null when nothing is.
+  _shockFlags() {
+    let any = false;
+    const flags = this.p.map((pt) => {
+      const on = pt.shock > 0;
+      if (on) any = true;
+      return on;
+    });
+    return any ? flags : null;
+  }
+
+  _shockCentre(scr, flags) {
+    let sx = 0;
+    let sy = 0;
+    let n = 0;
+    for (let i = 0; i < scr.length; i++) {
+      if (!flags[i]) continue;
+      sx += scr[i].sx;
+      sy += scr[i].sy;
+      n++;
+    }
+    return n ? { sx: sx / n, sy: sy / n } : scr[2];
   }
 
   playGrabSfx(audio) {
@@ -601,9 +650,35 @@ export class RagdollActor {
     }
   }
 
-  shock(srcX, srcY, srcZ, iso, fx, audio, onDeath, isHeld = false, onShockCb = null) {
-    if (this.shockCooldown > 0) return;
-    this.shockCooldown = isHeld ? 0.22 : 0.34;
+  shock(srcX, srcY, srcZ, iso, fx, audio, onDeath, isHeld = false, onShockCb = null, ptIndex = 2) {
+    const src = this.p[ptIndex] || this.p[2];
+    if (src.shockCd > 0) return;
+    // Only the piece that actually touched the source gets electrocuted.
+    const piece = this._shockComponent(this.p[ptIndex] ? ptIndex : 2);
+    const cooldown = isHeld ? 0.22 : 0.34;
+    for (const i of piece) {
+      const pt = this.p[i];
+      pt.shock = Math.max(pt.shock || 0, 0.72);
+      pt.shockCd = cooldown;
+    }
+
+    if (!piece.has(2)) {
+      // A severed part on its own: sparks and noise, but the body it came from feels nothing.
+      if (onShockCb) onShockCb();
+      audio.playZap();
+      fx.burstElectric3D(src.x, src.y, src.z + 4, isHeld ? 6 : 9);
+      fx.emitSmoke3D(src.x, src.y, src.z + 8, 1);
+      fx.addShake(isHeld ? 2.5 : 3.5);
+      const tNow = performance.now() * 0.001;
+      if (tNow - this.lastShockPopupTime > 0.26) {
+        this.lastShockPopupTime = tNow;
+        const scr = isoToScreen(iso, src.x, src.y, src.z + 12);
+        fx.addImpactPopup(scr.sx + rand(-18, 18), scr.sy - 16, pick(['ZAP!', 'BZZZT!', '1000V!']), '#5ef2ff');
+      }
+      return;
+    }
+
+    this.shockCooldown = cooldown;
     this.shockTimer = Math.max(this.shockTimer, 0.72);
     this.prop = null;
     if (this.state !== 'rag') {
@@ -792,6 +867,8 @@ export class RagdollActor {
       pin: false,
       impaledOn: null,
       bleedTimer: 3.5,
+      shock: a.shock || 0,
+      shockCd: a.shockCd || 0,
     };
     setPointVel3D(stumpPt, (a.x - a.px) / SUB + popX, (a.y - a.py) / SUB + popY, (a.z - a.pz) / SUB + popZ);
     this.p.push(stumpPt);
@@ -1198,14 +1275,23 @@ export class RagdollActor {
     if (this.hayCooldown > 0) this.hayCooldown = Math.max(0, this.hayCooldown - dt);
     if (this.waterCooldown > 0) this.waterCooldown = Math.max(0, this.waterCooldown - dt);
 
-    // Electric shock sparks & ozone smoke while convulsing
-    if (this.shockTimer > 0) {
+    // Electric shock sparks & ozone smoke, only from the pieces that are actually live
+    let shockedPts = null;
+    for (const pt of this.p) {
+      if (pt.shockCd > 0) pt.shockCd = Math.max(0, pt.shockCd - dt);
+      if (pt.shock > 0) {
+        pt.shock = Math.max(0, pt.shock - dt);
+        if (pt.shock > 0) (shockedPts || (shockedPts = [])).push(pt);
+      }
+    }
+    if (shockedPts) {
       if (Math.random() < dt * 22) {
-        const pt = pick([this.p[0], this.p[1], this.p[2]]);
+        const pt = pick(shockedPts);
         fx.burstElectric3D(pt.x, pt.y, pt.z, 2);
       }
       if (Math.random() < dt * 12) {
-        fx.emitSmoke3D(this.p[0].x, this.p[0].y, this.p[0].z + 8, 1);
+        const pt = this.p[0].shock > 0 ? this.p[0] : pick(shockedPts);
+        fx.emitSmoke3D(pt.x, pt.y, pt.z + 8, 1);
       }
     }
 
@@ -1358,15 +1444,26 @@ export class RagdollActor {
     ctx.restore();
   }
 
-  _drawElectricArcs(ctx, scr, s) {
+  _drawElectricArcs(ctx, scr, s, flags = this._shockFlags()) {
+    if (!flags) return;
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    const pairs = this.getElectricArcPairs();
+    // Arcs only jump between points that are both live; a lone severed part crackles in place.
+    const pairs = this.getElectricArcPairs().filter(([ia, ib]) => flags[ia] && flags[ib]);
+    const live = [];
+    for (let i = 0; i < flags.length; i++) if (flags[i] && scr[i]) live.push(i);
     for (let k = 0; k < 3; k++) {
-      const [ia, ib] = pairs[(k + Math.floor(Math.random() * pairs.length)) % pairs.length];
-      const a = scr[ia];
-      const b = scr[ib];
+      let a;
+      let b;
+      if (pairs.length) {
+        const [ia, ib] = pairs[(k + Math.floor(Math.random() * pairs.length)) % pairs.length];
+        a = scr[ia];
+        b = scr[ib];
+      } else if (live.length) {
+        a = scr[pick(live)];
+        b = { sx: a.sx + rand(-26, 26) * s, sy: a.sy + rand(-26, 26) * s };
+      }
       if (!a || !b) continue;
       if (Math.hypot(b.sx - a.sx, b.sy - a.sy) > 125 * s) continue;
       ctx.beginPath();
