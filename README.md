@@ -49,18 +49,20 @@ js/
   main.js         Multi-scene 120 Hz loop, 2.5D grabbing, mass-weighted actor collisions
   physics.js      Isometric projection, 3D Verlet helpers, 2-bone IK & swinging sign
   blood.js        Persistent floor/wall/door/sign splatters, drips, 3D particles & comic popups
-  audio.js        Procedural Web Audio SFX & music-box Deck the Halls / Jingle Bells
+  audio.js        Procedural Web Audio SFX & music-box Deck the Halls / Jingle Bells / Sugar Plum Fairy
   countdown.js    Local Christmas countdown + ?now= preview override
   actors/
-    ragdoll.js    Shared 3D Verlet ragdoll physics, tearing, severing & damage base class
-    elf.js        Articulated humanoid elf, AI steering, cleanup & cartoon rendering
-    reindeer.js   Quadruped ragdoll reindeer, 4-leg IK, tearable antlers & X-ray rendering
+    ragdoll.js      Shared 3D Verlet ragdoll physics, tearing, severing & damage base class
+    elf.js          Articulated humanoid elf (workshop, stablehand & chef), AI steering & cleanup
+    reindeer.js     Quadruped ragdoll reindeer, 4-leg IK, tearable antlers & X-ray rendering
+    gingerbread.js  Brittle-limb ragdoll gingerbread man, icing trim, gumdrops & oven hardening
   scenes/
     baseScene.js      Shared isometric framing, backdrop, countdown sign & casualty plaque
     workshopScene.js  Santa's Workshop diorama, hazards, stations & hiding spots
     stablesScene.js   Reindeer Stables diorama (icicles, hay bays, lantern, light poles & gate)
-    registry.js       Pluggable North Pole scene catalog (?scene=stables)
-tools/smoke.mjs   Zero-dependency headless Chrome smoke test (Workshop + Stables, desktop + mobile)
+    bakeryScene.js    Mrs. Claus's Bakery diorama (brick oven, stand mixer, dough sheeter & cocoa vat)
+    registry.js       Pluggable North Pole scene catalog (?scene=stables, ?scene=bakery)
+tools/smoke.mjs   Zero-dependency headless Chrome smoke test (Workshop + Stables + Bakery, desktop + mobile)
 .github/workflows/site.yml  CI smoke test and GitHub Pages deployment
 ```
 

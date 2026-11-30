@@ -3,6 +3,7 @@
 
 import { WorkshopScene } from './workshopScene.js';
 import { StablesScene } from './stablesScene.js';
+import { BakeryScene } from './bakeryScene.js';
 
 export const SCENE_CATALOG = [
   {
@@ -16,6 +17,12 @@ export const SCENE_CATALOG = [
     name: 'Reindeer Stables',
     shortName: 'Stables',
     create: () => new StablesScene(),
+  },
+  {
+    id: 'bakery',
+    name: "Mrs. Claus's Bakery",
+    shortName: 'Bakery',
+    create: () => new BakeryScene(),
   },
 ];
 

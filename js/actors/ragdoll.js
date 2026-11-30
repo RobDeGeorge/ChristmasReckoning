@@ -134,6 +134,14 @@ export class RagdollActor {
     this.inChimney = false;
     this.chimneyTimer = 0;
     this.chimneyCooldown = 0;
+    this.inOven = false;
+    this.ovenTimer = 0;
+    this.ovenCooldown = 0;
+    this.mixerCooldown = 0;
+    this.rollerCooldown = 0;
+    this.cocoaCooldown = 0;
+    this.flourCooldown = 0;
+    this.bakedHard = false;
     this.shockTimer = 0;
     this.shockCooldown = 0;
     this.lastShockPopupTime = 0;
@@ -269,6 +277,136 @@ export class RagdollActor {
 
   playScreamSfx(audio, panicLevel = 1.0) {
     audio.playScream(panicLevel);
+  }
+
+  getTearStretchFactor() {
+    return 1.62;
+  }
+
+  getSeverWord(bone) {
+    const isAntler = bone.kind === 'lAntler' || bone.kind === 'rAntler';
+    return isAntler ? 'SNAP!' : (bone.kind === 'neck' ? 'POP!' : 'RIP!');
+  }
+
+  playTearSfx(audio) {
+    audio.playTear();
+  }
+
+  emitHurtParticles(pt, nx, ny, nz, intensity, iso, fx) {
+    const count = Math.round((4 + intensity * 12) * Math.min(1.4, 0.8 + this.mass * 0.2));
+    fx.burstBlood3D(
+      pt.x,
+      pt.y,
+      pt.z,
+      count,
+      nx * (110 + intensity * 135),
+      ny * (110 + intensity * 135),
+      Math.max(40, nz * (110 + intensity * 135) + 90),
+      200 + intensity * 130,
+      0.75 + intensity * 0.28
+    );
+  }
+
+  emitSeverParticles(a, b, popX, popY, isAntler, iso, fx) {
+    fx.sprayBlood3D(a.x, a.y, a.z, a.x - b.x, a.y - b.y, 120, isAntler ? 12 : 22, 420);
+    fx.splatFloor(iso, a.x, a.y, rand(10, 16), popX * 0.4, popY * 0.4);
+  }
+
+  emitStumpParticle(pt, dx, dy, fx) {
+    fx.sprayBlood3D(pt.x, pt.y, pt.z, dx, dy, 120, 1, 280);
+  }
+
+  enterOven(oven, iso, fx, audio, onOvenStart = null) {
+    if (this.inOven) return;
+    this.inOven = true;
+    this.ovenTimer = 0.85;
+    this.state = 'rag';
+    this.prop = null;
+    this._clearTasks();
+    if (onOvenStart) onOvenStart(0.95);
+
+    audio.playOvenSlam();
+    fx.emitSmoke3D(oven.mouthX, oven.mouthY, oven.mouthZ + 8, 6);
+    fx.emitFlame3D(oven.mouthX, oven.mouthY, oven.mouthZ + 4, 6);
+    fx.addShake(5);
+
+    const scr = isoToScreen(iso, oven.mouthX, oven.mouthY, oven.mouthZ + 18);
+    fx.addImpactPopup(scr.sx, scr.sy - 14, 'BAKING!', '#ff8822');
+    if (this.alive) {
+      this.fear = Math.max(this.fear, 6.0);
+      fx.addSpeechPopup(scr.sx, scr.sy - 42, pick(this.getLines('oven') || this.getLines('fire')), true, null);
+      this.playScreamSfx(audio, 1.2);
+    }
+
+    const hip = this.p[2];
+    const dx = oven.centerX - hip.x;
+    const dy = oven.centerY - hip.y;
+    const dz = oven.mouthZ - hip.z;
+    for (const pt of this.p) {
+      if (pt.pin) continue;
+      pt.x = pt.px = pt.x + dx * 0.85;
+      pt.y = pt.py = pt.y + dy * 0.85;
+      pt.z = pt.pz = pt.z + dz * 0.85;
+    }
+  }
+
+  _stepInOven(dt, env, fx, audio) {
+    const ov = env.oven;
+    this.ovenTimer -= dt;
+    if (ov) {
+      if (Math.random() < dt * 22) {
+        fx.emitSmoke3D(ov.chimX, ov.chimY, ov.chimTopZ + 4, 1);
+      }
+      if (Math.random() < dt * 14) {
+        fx.emitFlame3D(ov.mouthX + 4, ov.mouthY + rand(-18, 18), ov.mouthZ, 1);
+      }
+    }
+    if (this.ovenTimer <= 0 && ov) {
+      this.inOven = false;
+      this.ovenCooldown = 1.15;
+      this.burnAmount = Math.min(0.92, this.burnAmount + 0.45);
+      if (this.species === 'gingerbread') {
+        this.bakedHard = true;
+        this.mass = 1.85; // Baked rock-hard into a bowling-ball cookie!
+      }
+      this.ignite(env.iso, fx, audio, { silent: true });
+      audio.playOvenDing();
+      fx.addShake(9);
+      fx.emitFlame3D(ov.mouthX + 12, ov.mouthY, ov.mouthZ, 18);
+      fx.emitSmoke3D(ov.mouthX + 12, ov.mouthY, ov.mouthZ + 12, 8);
+      fx.burstSparks3D(ov.mouthX + 14, ov.mouthY, ov.mouthZ + 4, 14);
+      const outScr = isoToScreen(env.iso, ov.mouthX + 16, ov.mouthY, ov.mouthZ + 20);
+      fx.addImpactPopup(outScr.sx, outScr.sy - 14, this.species === 'gingerbread' ? 'DING! BAKED!' : 'DING! TOASTY!', '#ffaa22');
+
+      const hip = this.p[2];
+      const dirX = ov.ejectDirX ?? 1;
+      const dirY = ov.ejectDirY ?? 0;
+      const perpX = -dirY;
+      const perpY = dirX;
+      const ex = ov.mouthX + dirX * 26 + perpX * rand(-12, 12);
+      const ey = ov.mouthY + dirY * 26 + perpY * rand(-12, 12);
+      const ez = ov.mouthZ + 6;
+      const dx = ex - hip.x;
+      const dy = ey - hip.y;
+      const dz = ez - hip.z;
+      const fwdSpd = 560 + rand(40, 170);
+      const sideSpd = rand(-180, 180);
+      const outVx = dirX * fwdSpd + perpX * sideSpd;
+      const outVy = dirY * fwdSpd + perpY * sideSpd;
+      const outVz = 260 + rand(40, 150);
+      for (const pt of this.p) {
+        if (pt.pin) continue;
+        pt.x = Math.max(pt.r + 12, pt.x + dx);
+        pt.y = Math.max(pt.r + 12, pt.y + dy);
+        pt.z = Math.max(pt.r + 10, pt.z + dz);
+        setPointVel3D(pt, outVx + rand(-55, 55), outVy + rand(-55, 55), outVz + rand(-35, 55));
+      }
+      if (this.alive) {
+        this.hp = Math.max(12, this.hp - 28);
+        this.playScreamSfx(audio, 1.3);
+      }
+      if (env.onOvenEject) env.onOvenEject();
+    }
   }
 
   isOverFloor(iso) {
@@ -498,18 +636,7 @@ export class RagdollActor {
 
     const intensity = Math.min(1.5, dmg / 36);
     const pt = hitPoint || this.p[2];
-    const count = Math.round((4 + intensity * 12) * Math.min(1.4, 0.8 + this.mass * 0.2));
-    fx.burstBlood3D(
-      pt.x,
-      pt.y,
-      pt.z,
-      count,
-      nx * (110 + intensity * 135),
-      ny * (110 + intensity * 135),
-      Math.max(40, nz * (110 + intensity * 135) + 90),
-      200 + intensity * 130,
-      0.75 + intensity * 0.28
-    );
+    this.emitHurtParticles(pt, nx, ny, nz, intensity, iso, fx);
 
     if (!opts.silentSplat) {
       audio.playSplat(intensity);
@@ -599,13 +726,12 @@ export class RagdollActor {
     }
 
     const isAntler = bone.kind === 'lAntler' || bone.kind === 'rAntler';
-    fx.sprayBlood3D(a.x, a.y, a.z, a.x - b.x, a.y - b.y, 120, isAntler ? 12 : 22, 420);
-    fx.splatFloor(iso, a.x, a.y, rand(10, 16), popX * 0.4, popY * 0.4);
+    this.emitSeverParticles(a, b, popX, popY, isAntler, iso, fx);
     fx.addShake(6);
     const scr = isoToScreen(iso, a.x, a.y, a.z);
-    const word = isAntler ? 'SNAP!' : (bone.kind === 'neck' ? 'POP!' : 'RIP!');
-    fx.addImpactPopup(scr.sx + rand(-20, 20), scr.sy - 26 + rand(-10, 6), word, '#ff2424');
-    audio.playTear();
+    const word = this.getSeverWord(bone);
+    fx.addImpactPopup(scr.sx + rand(-20, 20), scr.sy - 26 + rand(-10, 6), word, this.species === 'gingerbread' ? '#ffae42' : '#ff2424');
+    this.playTearSfx(audio);
 
     if (isVital) {
       this.die(fx, audio, onDeath);
@@ -704,7 +830,11 @@ export class RagdollActor {
         fx.splatSign(hitSign.localX, hitSign.localY, sr, (pt.x - pt.px) * 16, -(pt.z - pt.pz) * 16);
       }
     } else if (dmg > 6) {
-      if (surface === 'wallLeft') {
+      if (this.species === 'gingerbread') {
+        if (surface === 'floor') {
+          fx.splatCustomFloor(iso, pt.x, pt.y, sr * 0.72, this.palette?.icing || '#fffaf2', 0.65);
+        }
+      } else if (surface === 'wallLeft') {
         fx.splatWall(iso, 2, pt.y, pt.z, sr, (pt.y - pt.py) * 14, -(pt.z - pt.pz) * 14, true);
       } else if (surface === 'wallRight') {
         fx.splatWall(iso, pt.x, 2, pt.z, sr, (pt.x - pt.px) * 14, -(pt.z - pt.pz) * 14, true, door, doorOpen);
@@ -724,7 +854,7 @@ export class RagdollActor {
 
   // ---- 120 Hz 3D Isometric Ragdoll Physics Substep ----
   stepRag(dt, env, fx, audio, onDeath) {
-    if (this.inChimney) return;
+    if (this.inChimney || this.inOven) return;
     const { iso, sign, windows, door, doorOpen, onWindowBreak, scene } = env;
     const { roomW, roomD, roomH, wallH } = iso;
     const g = GRAVITY * dt * dt;
@@ -783,11 +913,12 @@ export class RagdollActor {
 
     // 3. Strain-based tearing while held (2-finger rip, impaled yank, or violent whip!)
     if (this.held > 0) {
+      const tearFactor = this.getTearStretchFactor();
       for (const bone of this.s) {
         if (bone.soft || bone.cut) continue;
         const a = P[bone.a];
         const b = P[bone.b];
-        if (Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) > bone.len * 1.62) {
+        if (Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) > bone.len * tearFactor) {
           if (++bone.strain >= 4) {
             this.sever(bone, iso, fx, audio, onDeath);
           }
@@ -971,6 +1102,11 @@ export class RagdollActor {
     if (this.shockCooldown > 0) this.shockCooldown = Math.max(0, this.shockCooldown - dt);
     if (this.voidLineCooldown > 0) this.voidLineCooldown -= dt;
     if (this.chimneyCooldown > 0) this.chimneyCooldown = Math.max(0, this.chimneyCooldown - dt);
+    if (this.ovenCooldown > 0) this.ovenCooldown = Math.max(0, this.ovenCooldown - dt);
+    if (this.mixerCooldown > 0) this.mixerCooldown = Math.max(0, this.mixerCooldown - dt);
+    if (this.rollerCooldown > 0) this.rollerCooldown = Math.max(0, this.rollerCooldown - dt);
+    if (this.cocoaCooldown > 0) this.cocoaCooldown = Math.max(0, this.cocoaCooldown - dt);
+    if (this.flourCooldown > 0) this.flourCooldown = Math.max(0, this.flourCooldown - dt);
     if (this.hayCooldown > 0) this.hayCooldown = Math.max(0, this.hayCooldown - dt);
     if (this.waterCooldown > 0) this.waterCooldown = Math.max(0, this.waterCooldown - dt);
 
@@ -1084,14 +1220,14 @@ export class RagdollActor {
       if (this.hp <= 0) this.die(fx, audio, onDeath);
     }
 
-    // Directional arterial spurts
+    // Directional arterial spurts (or cookie crumbs!)
     for (const bone of this.s) {
       if (!bone.cut || bone.soft || bone.spurt <= 0) continue;
       bone.spurt -= dt;
       if (Math.random() < dt * 15 * bone.spurt) {
         const a = this.p[bone.a];
         const b = this.p[bone.b];
-        fx.sprayBlood3D(a.x, a.y, a.z, a.x - b.x, a.y - b.y, 120, 1, 260);
+        this.emitStumpParticle(a, a.x - b.x, a.y - b.y, fx);
       }
     }
     for (const st of this.stumps) {
@@ -1099,12 +1235,12 @@ export class RagdollActor {
       st.t -= dt;
       if (Math.random() < dt * 17 * st.t) {
         const pt = this.p[st.pi];
-        fx.sprayBlood3D(pt.x, pt.y, pt.z, rand(-1, 1), rand(-1, 1), 1.3, 1, 300);
+        this.emitStumpParticle(pt, rand(-1, 1), rand(-1, 1), fx);
       }
     }
 
-    // Corpse blood pool on floorboards
-    if (this.dead) {
+    // Corpse blood pool on floorboards (skip crimson pools for crunchy gingerbread!)
+    if (this.dead && this.species !== 'gingerbread') {
       if (this.held === 0) this.deadT += dt;
       if (hip.z < 0.30 * this.L && this.deadT < 5.5 && (this.bloodiness > 0.2 || this.bleed > 0) && (this.poolT -= dt) <= 0) {
         this.poolT = 0.22;

@@ -86,7 +86,7 @@ export function sortIsoRenderables(items, iso) {
       sx1: originX + (it.x1 - it.y0) * isoX,
       sy0: originY + (it.x0 + it.y0) * isoY - it.z1,
       sy1: originY + (it.x1 + it.y1) * isoY - it.z0,
-      camDepth: (it.x0 + it.x1 + it.y0 + it.y1 + it.z0 + it.z1) * 0.5,
+      camDepth: (it.x0 + it.x1 + it.y0 + it.y1 + it.z0 + it.z1) * 0.5 + (it.sortTie ?? i) * 1e-4,
     };
   }
 

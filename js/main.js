@@ -50,6 +50,19 @@ const silentAudio = new Proxy(audio, {
   },
 });
 
+// Single shared centerpiece Swinging Countdown Sign & persistent blood-splatter surface across ALL scenes:
+// swinging momentum and blood stains carry seamlessly whenever you jump between North Pole locations!
+const sharedSign = new SwingingSign();
+const sharedSignCanvas = document.createElement('canvas');
+sharedSignCanvas.width = Math.ceil(sharedSign.w);
+sharedSignCanvas.height = Math.ceil(sharedSign.h);
+const sharedSignSurface = {
+  canvas: sharedSignCanvas,
+  ctx: sharedSignCanvas.getContext('2d'),
+  w: sharedSign.w,
+  h: sharedSign.h,
+};
+
 // Per-scene persistent, continuously-simulated world states: every scene is created at boot and
 // keeps running in the background, so the chaos you start carries on while you visit another
 // location, and switching is just a pointer swap (no rebuild, no canvas resize, no hitch).
@@ -82,8 +95,11 @@ function getOrCreateSceneState(sceneId) {
   if (sceneStates.has(sceneId)) return sceneStates.get(sceneId);
   const spec = SCENE_CATALOG.find((s) => s.id === sceneId) || SCENE_CATALOG[0];
   const scene = spec.create();
-  const sign = new SwingingSign();
-  const fx = new EffectsManager(worldW, worldH, sign.w, sign.h, scene.getEffectsConfig());
+  const sign = sharedSign;
+  const fx = new EffectsManager(worldW, worldH, sign.w, sign.h, {
+    ...scene.getEffectsConfig(),
+    sharedSignSurface,
+  });
   const st = {
     id: spec.id,
     scene,
@@ -144,6 +160,7 @@ function switchScene(sceneId) {
   simState = next;
   sfx = audio;
   ensureSceneReady(next);
+  sharedSign.setAnchor(next.layout.signRestX, next.layout.signRestY, next.layout.signW, next.layout.signH);
   audio.setMusicTheme(next.scene.musicTheme);
   document.title = `Christmas Reckoning · ${next.scene.name}`;
 
@@ -401,7 +418,7 @@ function nearestPoint(wx, wy, isTouch = false, excludeSet = null) {
   let bestDist = isTouch ? Math.max(62, 44 / Math.max(0.35, viewScale)) : 38;
   const sorted = actors.slice().sort((a, b) => b.isoDepth - a.isoDepth);
   for (const e of sorted) {
-    if (e.alpha < 0.5 || e.inChimney) continue;
+    if (e.alpha < 0.5 || e.inChimney || e.inOven) continue;
     for (let i = 0; i < e.p.length; i++) {
       if (excludeSet && excludeSet.has(e.p[i])) continue;
       const pt = e.p[i];
@@ -708,12 +725,13 @@ function getEnv(st, isActive) {
     hayBays: layout.hayBays,
     stalls: layout.stalls,
     fireplace: layout.fireplace,
+    oven: layout.oven,
     messes: fx.messes,
     actors,
     elves: actors,
     pointer: isActive ? pointerState : idlePointer,
     workshopThreat: threat,
-    sign,
+    sign: isActive ? sharedSign : null,
     windows: layout.windows,
     door: layout.door,
     doorOpen: scene.doorOpenVisual,
@@ -723,7 +741,7 @@ function getEnv(st, isActive) {
 }
 
 function substep(st, env, isActive) {
-  st.sign.update(SUB);
+  if (isActive) sharedSign.update(SUB);
   if (st.layout.counterOnly) return;
 
   const { fx, actors } = st;
@@ -802,7 +820,7 @@ function simulateScene(st, dt, t, steps) {
   for (let i = scares.length - 1; i >= 0; i--) {
     if ((scares[i].t -= dt) <= 0) scares.splice(i, 1);
   }
-  fx.update(dt, layout.iso, st.sign, layout.door, scene.doorOpenVisual, scene.getDoorOpenAngle(), layout.windows);
+  fx.update(dt, layout.iso, isActive ? sharedSign : null, layout.door, scene.doorOpenVisual, scene.getDoorOpenAngle(), layout.windows);
 
   // Fade excess old corpses cleanly
   let corpseCount = 0;
@@ -847,7 +865,7 @@ function render(time, st = activeState, c = ctx, scale = dpr * viewScale) {
 
   // 0b. Behind-room void actors & behind-room particles
   const behindActors = actors
-    .filter((e) => !e.inChimney && e.isBehindRoom(layout.iso))
+    .filter((e) => !e.inChimney && !e.inOven && e.isBehindRoom(layout.iso))
     .sort((a, b) => a.isoDepth - b.isoDepth);
   for (const e of behindActors) {
     e.render(c, layout.iso, time);
@@ -866,14 +884,21 @@ function render(time, st = activeState, c = ctx, scale = dpr * viewScale) {
   // 3. Exact 3D AABB topological painter's sort for furniture/hazards + foreground actors
   const drawList = scene.getDepthRenderables(layout, time);
   for (const e of actors) {
-    if (e.inChimney || e.isBehindRoom(layout.iso)) continue;
+    if (e.inChimney || e.inOven || e.isBehindRoom(layout.iso)) continue;
     const b = e.getBounds3D();
     drawList.push({
       x0: b.x0, x1: b.x1,
       y0: b.y0, y1: b.y1,
       z0: b.z0, z1: b.z1,
+      sortTie: e.id,
       draw: (cc) => e.render(cc, layout.iso, time),
     });
+    if (e.getDetachedRenderables) {
+      const pieces = e.getDetachedRenderables(layout.iso, time);
+      if (pieces) {
+        for (const piece of pieces) drawList.push(piece);
+      }
+    }
   }
   const sortedDrawList = sortIsoRenderables(drawList, layout.iso);
   for (const item of sortedDrawList) {
@@ -986,8 +1011,10 @@ window.__WORKSHOP__ = {
       return {
         id: e.id,
         species: e.species,
-        name: e.reindeerName || e.palette?.name,
+        name: e.reindeerName || e.cookieName || e.palette?.name,
         isRudolph: Boolean(e.isRudolph),
+        isChef: Boolean(e.isChef),
+        bakedHard: Boolean(e.bakedHard),
         alive: e.alive,
         state: e.state,
         aiMode: e.aiMode,
@@ -1000,6 +1027,7 @@ window.__WORKSHOP__ = {
         hp: Math.round(e.hp),
         onFire: e.onFire,
         inChimney: e.inChimney,
+        inOven: e.inOven,
         shockTimer: Number(e.shockTimer.toFixed(2)),
         crushedFlat: e.crushedFlat,
         windowExited: e.windowExited,
@@ -1019,6 +1047,7 @@ window.__WORKSHOP__ = {
     });
     const elfActors = mappedActors.filter((a) => a.species === 'elf');
     const reindeerActors = mappedActors.filter((a) => a.species === 'reindeer');
+    const gingerbreadActors = mappedActors.filter((a) => a.species === 'gingerbread');
     return {
       sceneId: id,
       sceneName: scene.name,
@@ -1033,6 +1062,7 @@ window.__WORKSHOP__ = {
       actorCount: actors.length,
       elfCount: elfActors.length,
       reindeerCount: reindeerActors.length,
+      gingerbreadCount: gingerbreadActors.length,
       aliveCount: actors.filter((e) => e.alive).length,
       casualties: scene.casualties,
       workshopThreat: Number(threat.toFixed(2)),
@@ -1042,6 +1072,9 @@ window.__WORKSHOP__ = {
       popupCount: fx.popups.length,
       signAngle: sign.angle,
       signDx: sign.dx,
+      signVx: sign.vx,
+      signVAngle: sign.vAngle,
+      signShared: sharedSignSurface.canvas === fx.signCanvas,
       layout,
       actors: mappedActors,
       elves: mappedActors, // kept for backward compatibility with existing workshop tests

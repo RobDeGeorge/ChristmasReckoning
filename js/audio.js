@@ -19,6 +19,8 @@ export class WorkshopAudio {
     this.lastReindeerTime = 0;
     this.lastHayTime = 0;
     this.lastSplashTime = 0;
+    this.lastMixerTime = 0;
+    this.lastSnapTime = 0;
   }
 
   // Build the (suspended) audio graph ahead of the first tap so that first interaction —
@@ -929,7 +931,156 @@ export class WorkshopAudio {
     }
   }
 
-  // Cheerful, slightly eerie music-box rendition of "Deck the Halls" or "Jingle Bells"
+  // Crisp cookie snap when a gingerbread limb breaks off!
+  playCookieSnap() {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastSnapTime < 0.05) return;
+    this.lastSnapTime = now;
+
+    if (this.noiseBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(2800 + Math.random() * 900, now);
+      bp.Q.value = 2.6;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.28, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(this.ctx.destination);
+      src.start(now);
+      src.stop(now + 0.07);
+    }
+
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(980 + Math.random() * 240, now);
+    osc.frequency.exponentialRampToValueAtTime(260, now + 0.06);
+    g.gain.setValueAtTime(0.18, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.07);
+  }
+
+  // Cheerful metallic oven timer DING! + steam release
+  playOvenDing() {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+    for (const [f, vol, dur] of [[2093, 0.16, 0.65], [4186, 0.07, 0.42], [3136, 0.05, 0.35]]) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = f;
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(vol, now + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+      osc.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + dur + 0.02);
+    }
+    this.playFireWhoosh();
+  }
+
+  // Heavy cast-iron oven door slam!
+  playOvenSlam() {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(160, now);
+    osc.frequency.exponentialRampToValueAtTime(48, now + 0.14);
+    g.gain.setValueAtTime(0.24, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.17);
+  }
+
+  // Planetary stand mixer whirr + frosting splat!
+  playMixerWhirr() {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastMixerTime < 0.11) return;
+    this.lastMixerTime = now;
+
+    const osc = this.ctx.createOscillator();
+    const lfo = this.ctx.createOscillator();
+    const lfoG = this.ctx.createGain();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(220, now);
+    osc.frequency.linearRampToValueAtTime(340, now + 0.16);
+    lfo.frequency.value = 26;
+    lfoG.gain.value = 34;
+    lfo.connect(lfoG);
+    lfoG.connect(osc.frequency);
+
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 780;
+    bp.Q.value = 1.8;
+
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.14, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+
+    osc.connect(bp);
+    bp.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    lfo.start(now);
+    osc.stop(now + 0.23);
+    lfo.stop(now + 0.23);
+  }
+
+  // Motorized dough sheeter / rolling pin squish!
+  playRollSquish() {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(320, now);
+    osc.frequency.exponentialRampToValueAtTime(88, now + 0.24);
+    g.gain.setValueAtTime(0.22, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.27);
+    this.playSplat(0.85);
+  }
+
+  // Squeaky cookie voice chirp when grabbing a gingerbread man!
+  playGingerbreadSqueak() {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    const base = 920 + Math.random() * 280;
+    osc.frequency.setValueAtTime(base, now);
+    osc.frequency.exponentialRampToValueAtTime(base * 1.48, now + 0.075);
+    osc.frequency.exponentialRampToValueAtTime(base * 1.08, now + 0.14);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.15, now + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.16);
+  }
+
+  // Cheerful, slightly eerie music-box rendition of "Deck the Halls", "Jingle Bells", or "Dance of the Sugar Plum Fairy"
   _playMusicBoxNote(midi) {
     if (!this.ctx || this.ctx.state !== 'running' || midi === null) return;
     const freq = 440 * Math.pow(2, (midi - 69) / 12);
@@ -1002,7 +1153,29 @@ export class WorkshopAudio {
       79, null, 79, null, 77, null, 74, null,
       72, null, null, null, null, null, null, null,
     ];
-    const melody = this.musicTheme === 'stables' ? jingleBells : deckTheHalls;
+    const sugarPlumFairy = [
+      79, 76, 79, null, 78, null, 75, null,
+      76, null, 74, 74, 74, null, null, null,
+      73, 73, 73, null, 72, 72, 72, null,
+      71, 76, 72, 76, 71, null, null, null,
+      79, 76, 79, null, 78, null, 83, null,
+      79, null, 81, 81, 81, null, null, null,
+      79, 79, 79, null, 78, 78, 78, null,
+      76, 79, 76, 71, 76, null, null, null,
+      79, 76, 79, null, 78, null, 75, null,
+      76, null, 74, 74, 74, null, null, null,
+      73, 73, 73, null, 72, 72, 72, null,
+      71, 76, 72, 76, 71, null, null, null,
+      83, 81, 79, 78, 76, 75, 76, 79,
+      81, 79, 78, 76, 74, null, null, null,
+      79, 76, 74, 72, 71, 74, 76, 78,
+      76, null, null, null, null, null, null, null,
+    ];
+    const melody = this.musicTheme === 'stables'
+      ? jingleBells
+      : this.musicTheme === 'bakery'
+        ? sugarPlumFairy
+        : deckTheHalls;
     this.musicTimer = window.setInterval(() => {
       if (!this.musicEnabled) return;
       const note = melody[this.musicStep % melody.length];

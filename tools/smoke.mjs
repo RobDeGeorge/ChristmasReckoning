@@ -416,21 +416,93 @@ try {
   assert(stGate.doorOpen > 0.1 || stGate.reindeerCount > prevReindeer, 'expected barn gate to swing open and spawn a reindeer');
   await shot('stables-action');
 
-  // 1c. Scenes persist AND keep simulating off-screen: leave the Stables mid-chaos, visit the Workshop,
-  // and the Stables must keep moving with its casualties intact (and vice versa).
+  // 1c. Switch to Mrs. Claus's Bakery via the HUD scene switcher button & test ALL bakery hazards!
   const sumBefore = (await evalJS('window.__WORKSHOP__.getSceneSummaries()')).find((x) => x.id === 'stables');
   assert(sumBefore.active, 'expected Stables to be the active scene before switching away');
   await evalJS('document.getElementById("btn-scene").click()');
+  await sleep(600);
+  const bk0 = await evalJS('window.__WORKSHOP__.getState()');
+  assert(bk0.sceneId === 'bakery', `expected sceneId="bakery", got ${bk0.sceneId}`);
+  assert(bk0.gingerbreadCount === 4 && bk0.elfCount === 3, `expected 4 gingerbread & 3 chefs in Bakery, got ${bk0.gingerbreadCount}/${bk0.elfCount}`);
+  await shot('bakery-initial');
+
+  const bsc = bk0.viewScale;
+
+  // Test Brick Cookie Oven (bake a gingerbread man -> door slams -> DING! fires out baked & on fire!)
+  const oven = bk0.layout.oven;
+  const ovenScr = isoProj(bk0.layout.iso, oven.mouthX, oven.mouthY, oven.mouthZ);
+  await grabElfAndDrag(
+    (s) => s.actors.find((a) => a.species === 'gingerbread' && a.alive && a.overFloor) || s.actors[0],
+    ovenScr.sx * bsc,
+    ovenScr.sy * bsc,
+    { holdMs: 40 }
+  );
+  const bkOven = await waitFor((s) => s.ovenRumble > 0 || s.actors.some((a) => a.inOven), 1600);
+  assert(bkOven.ovenRumble > 0 || bkOven.actors.some((a) => a.inOven), 'expected gingerbread man to bake in the Brick Cookie Oven');
+  await shot('bakery-oven-bake');
+  const bkOvenOut = await waitFor((s) => !s.actors.some((a) => a.inOven) && s.actors.some((a) => a.bakedHard || a.onFire), 2000);
+  assert(!bkOvenOut.actors.some((a) => a.inOven), 'expected baked actor to launch out of the oven');
+
+  // Test Giant Stand Mixer (whip + frosting splatter!)
+  const mixer = bk0.layout.mixer;
+  const mixerScr = isoProj(bk0.layout.iso, mixer.x, mixer.y, mixer.bowlZ + 20);
+  await grabElfAndDrag(
+    (s) => s.actors.find((a) => a.alive && !a.inOven && a.overFloor) || s.actors[0],
+    mixerScr.sx * bsc,
+    mixerScr.sy * bsc,
+    { holdMs: 90 }
+  );
+  const bkMix = await waitFor((s) => s.mixerBoost > 0, 1500);
+  assert(bkMix.mixerBoost > 0, 'expected Stand Mixer to whip actor');
+  await shot('bakery-mixer');
+
+  // Test Motorized Dough Sheeter / Rolling Pin (flatten actor paper-thin!)
+  const roller = bk0.layout.roller;
+  const rollerScr = isoProj(bk0.layout.iso, roller.centerX, roller.centerY, roller.rollerZ);
+  await grabElfAndDrag(
+    (s) => s.actors.find((a) => a.alive && !a.inOven && a.overFloor) || s.actors[0],
+    rollerScr.sx * bsc,
+    rollerScr.sy * bsc,
+    { holdMs: 90 }
+  );
+  const bkRoll = await waitFor((s) => s.rollerFlash > 0 || s.actors.some((a) => a.crushedFlat), 1600);
+  assert(bkRoll.rollerFlash > 0 || bkRoll.actors.some((a) => a.crushedFlat), 'expected Dough Sheeter to flatten actor');
+  await shot('bakery-roller');
+
+  // Test Bubbling Copper Hot Cocoa Vat splash!
+  const vat = bk0.layout.cocoaVat;
+  const vatScr = isoProj(bk0.layout.iso, vat.centerX, vat.centerY, vat.liquidZ);
+  await grabElfAndDrag(
+    (s) => s.actors.find((a) => a.alive && !a.inOven && a.overFloor) || s.actors[0],
+    vatScr.sx * bsc,
+    vatScr.sy * bsc,
+    { holdMs: 100 }
+  );
+  const bkCocoa = await waitFor((s) => s.cocoaSplash > 0, 1500);
+  assert(bkCocoa.cocoaSplash > 0, 'expected actor to splash into the Hot Cocoa Vat');
+  await shot('bakery-cocoa');
+
+  // Test More Cookies button (swings arched pantry door open & spawns a new gingerbread man!)
+  const prevGb = bkCocoa.gingerbreadCount;
+  await evalJS('document.getElementById("btn-spawn").click()');
+  const bkSpawn = await waitFor((s) => s.doorOpen > 0.1 || s.gingerbreadCount > prevGb, 1200);
+  assert(bkSpawn.doorOpen > 0.1 || bkSpawn.gingerbreadCount > prevGb, 'expected pantry door to open and spawn a gingerbread man');
+  await shot('bakery-action');
+
+  // 1d. Scenes persist AND keep simulating off-screen; AND the countdown sign (physics + blood canvas)
+  // is shared across every scene!
+  await evalJS('(() => { const st = window.__WORKSHOP__.getState(); document.getElementById("btn-scene").click(); })()');
   await sleep(700);
   const awayState = await evalJS('window.__WORKSHOP__.getState()');
-  assert(awayState.sceneId === 'workshop', `expected to be back in the workshop, got ${awayState.sceneId}`);
-  assert(awayState.casualties > 0, 'expected Workshop casualties to persist while visiting the Stables');
+  assert(awayState.sceneId === 'workshop', `expected to cycle back to the workshop, got ${awayState.sceneId}`);
+  assert(awayState.signShared, 'expected countdown sign blood surface to be shared across scenes');
+  assert(awayState.casualties > 0, 'expected Workshop casualties to persist while visiting Stables & Bakery');
   const sumAway = (await evalJS('window.__WORKSHOP__.getSceneSummaries()')).find((x) => x.id === 'stables');
   assert(!sumAway.active, 'expected Stables to be simulating in the background');
   assert(sumAway.casualties >= sumBefore.casualties && sumAway.casualties > 0, 'expected Stables casualties to persist off-screen');
   assert(
     JSON.stringify(sumAway.positions) !== JSON.stringify(sumBefore.positions),
-    'expected off-screen Stables actors to keep moving while visiting the Workshop'
+    'expected off-screen Stables actors to keep moving while visiting Bakery & Workshop'
   );
   await evalJS('document.getElementById("btn-scene").click()');
   await sleep(250);
@@ -438,7 +510,7 @@ try {
   assert(backState.sceneId === 'stables' && backState.casualties >= sumAway.casualties, 'expected to return to the same persistent Stables');
   await shot('stables-return');
 
-  // 2. Portrait Mobile (390x844) with touch emulation — Workshop & Stables!
+  // 2. Portrait Mobile (390x844) with touch emulation — Workshop, Stables & Bakery!
   await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   await cdp('Emulation.setDeviceMetricsOverride', {
     width: 390, height: 844, deviceScaleFactor: 2, mobile: true,
@@ -455,8 +527,14 @@ try {
   assert(ms0.sceneId === 'stables' && ms0.isCompact && ms0.reindeerCount === 3 && ms0.elfCount === 2, `expected compact mobile stables with 3 reindeer & 2 elves, got ${ms0.sceneId}/${ms0.reindeerCount}/${ms0.elfCount}`);
   await shot('mobile-stables');
 
+  await cdp('Page.navigate', { url: baseUrl + '?scene=bakery' });
+  await sleep(800);
+  const mb0 = await evalJS('window.__WORKSHOP__.getState()');
+  assert(mb0.sceneId === 'bakery' && mb0.isCompact && mb0.gingerbreadCount === 3 && mb0.elfCount === 2, `expected compact mobile bakery with 3 gingerbread & 2 chefs, got ${mb0.sceneId}/${mb0.gingerbreadCount}/${mb0.elfCount}`);
+  await shot('mobile-bakery');
+
   assert(errors.length === 0, `Browser errors:\n${errors.join('\n')}`);
-  console.log('Smoke test passed (Workshop + Stables, desktop + mobile, zero errors).');
+  console.log('Smoke test passed (Workshop + Stables + Bakery, desktop + mobile, zero errors).');
 } finally {
   ws.close();
   chrome.kill();

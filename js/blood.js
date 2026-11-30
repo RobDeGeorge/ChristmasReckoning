@@ -11,6 +11,10 @@ const ICE_PALETTE = ['#d6f4ff', '#9be2ff', '#ffffff', '#6ac8f5'];
 const WATER_PALETTE = ['#56b4e9', '#8cd4ff', '#c9ecff', '#3898d4', '#ffffff'];
 const STRAW_PALETTE = ['#f4c95d', '#e5b243', '#ffd978', '#c9932c'];
 const FIRE_PALETTE = ['#ffea00', '#ff9e00', '#ff5400', '#e52521'];
+const CRUMB_PALETTE = ['#c47a38', '#a85f24', '#d9934c', '#8f4c1c', '#fff6e8'];
+const FROSTING_PALETTE = ['#fff8f2', '#ff9ebc', '#a8edd0', '#ffe47a', '#ff7096'];
+const COCOA_PALETTE = ['#5e3018', '#753d20', '#4a2410', '#874826'];
+const FLOUR_PALETTE = ['#fffdf8', '#f7f1e3', '#ffffff', '#efe6d5'];
 
 function rand(min, max) {
   return min + Math.random() * (max - min);
@@ -51,11 +55,17 @@ export class EffectsManager {
     this.wallRightCtx = this.wallRightCanvas.getContext('2d');
     this.wallRightCtx.scale(this.surfScale, this.surfScale);
 
-    // Persistent splatter canvas clipped to the swinging countdown sign
-    this.signCanvas = document.createElement('canvas');
-    this.signCanvas.width = Math.ceil(signW);
-    this.signCanvas.height = Math.ceil(signH);
-    this.signCtx = this.signCanvas.getContext('2d');
+    // Persistent splatter canvas clipped to the swinging countdown sign (optionally shared across all scenes!)
+    if (opts.sharedSignSurface) {
+      this.signSurface = opts.sharedSignSurface;
+      this.sharedSign = true;
+    } else {
+      const sc = document.createElement('canvas');
+      sc.width = Math.ceil(signW);
+      sc.height = Math.ceil(signH);
+      this.signSurface = { canvas: sc, ctx: sc.getContext('2d'), w: signW, h: signH };
+      this.sharedSign = false;
+    }
 
     // Persistent splatter canvas in door/gate-local world coordinates (sticky blood on swinging entry!)
     this.doorW = opts.doorW ?? 82;
@@ -76,22 +86,32 @@ export class EffectsManager {
     this.screenShake = 0;
   }
 
+  get signCanvas() {
+    return this.signSurface.canvas;
+  }
+
+  get signCtx() {
+    return this.signSurface.ctx;
+  }
+
   resize(newW, newH, signW = this.signW, signH = this.signH) {
     this.worldW = newW;
     this.worldH = newH;
+    this.signW = signW;
+    this.signH = signH;
 
     const sw = Math.ceil(signW);
     const sh = Math.ceil(signH);
-    if (sw !== this.signCanvas.width || sh !== this.signCanvas.height) {
-      const oldSign = this.signCanvas;
+    if (sw !== this.signSurface.canvas.width || sh !== this.signSurface.canvas.height) {
+      const oldSign = this.signSurface.canvas;
       const nextSign = document.createElement('canvas');
       nextSign.width = sw;
       nextSign.height = sh;
       nextSign.getContext('2d').drawImage(oldSign, 0, 0, sw, sh);
-      this.signCanvas = nextSign;
-      this.signCtx = nextSign.getContext('2d');
-      this.signW = signW;
-      this.signH = signH;
+      this.signSurface.canvas = nextSign;
+      this.signSurface.ctx = nextSign.getContext('2d');
+      this.signSurface.w = signW;
+      this.signSurface.h = signH;
     }
   }
 
@@ -475,7 +495,9 @@ export class EffectsManager {
     const cx = localX + this.signW * 0.5;
     const cy = localY + this.signH * 0.5;
     this._drawSplat(this.signCtx, cx, cy, radius, vx, vy, 0.94, 1.0);
-    this._recordMess('sign', cx, cy, radius);
+    if (!this.sharedSign) {
+      this._recordMess('sign', cx, cy, radius);
+    }
     if (radius > 5 && this.drips.length < 110) {
       this.drips.push({
         target: 'sign',
@@ -531,6 +553,28 @@ export class EffectsManager {
     ctx.beginPath();
     ctx.arc(rx, ry, r, 0, Math.PI * 2);
     ctx.fill();
+    ctx.restore();
+    this._recordMess('floor', rx, ry, radius);
+  }
+
+  // Colored bakery splatter (frosting, cocoa, flour smudges) on the tiled floor (elves mop it up too!)
+  splatCustomFloor(iso, rx, ry, radius, color, alpha = 0.85) {
+    const ctx = this.floorCtx;
+    const r = radius * 1.15;
+    ctx.save();
+    ctx.translate(rx, ry);
+    ctx.fillStyle = color;
+    ctx.globalAlpha = alpha;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+    for (let i = 0; i < 4; i++) {
+      const a = rand(0, Math.PI * 2);
+      const d = rand(r * 0.7, r * 1.55);
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * d, Math.sin(a) * d, rand(r * 0.22, r * 0.48), 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
     this._recordMess('floor', rx, ry, radius);
   }
@@ -721,6 +765,99 @@ export class EffectsManager {
         maxLife: 1.35,
         color: pick(STRAW_PALETTE),
         gravity: 680,
+      });
+    }
+  }
+
+  // Crunchy gingerbread cookie crumbs & icing chunks!
+  burstCrumbs3D(rx, ry, rz, count = 18, baseVx = 0, baseVy = 0, baseVz = 140) {
+    for (let i = 0; i < count && this.particles.length < 560; i++) {
+      const a = rand(0, Math.PI * 2);
+      const spd = rand(70, 290);
+      this.particles.push({
+        type: 'crumb',
+        x: rx + rand(-8, 8),
+        y: ry + rand(-8, 8),
+        z: Math.max(4, rz + rand(-6, 10)),
+        vx: baseVx + Math.cos(a) * spd,
+        vy: baseVy + Math.sin(a) * spd,
+        vz: baseVz + rand(60, 240),
+        r: rand(2.4, 5.2),
+        rot: rand(0, Math.PI * 2),
+        vrot: rand(-14, 14),
+        life: rand(0.35, 0.72),
+        maxLife: 0.72,
+        color: pick(CRUMB_PALETTE),
+        gravity: 1450,
+      });
+    }
+  }
+
+  // Whipped frosting dollops flying from the stand mixer or piping bags!
+  burstFrosting3D(rx, ry, rz, count = 16, baseVx = 0, baseVy = 0, baseVz = 160) {
+    for (let i = 0; i < count && this.particles.length < 560; i++) {
+      const a = rand(0, Math.PI * 2);
+      const spd = rand(80, 320);
+      this.particles.push({
+        type: 'frosting',
+        x: rx + rand(-10, 10),
+        y: ry + rand(-10, 10),
+        z: Math.max(6, rz + rand(-4, 10)),
+        vx: baseVx + Math.cos(a) * spd,
+        vy: baseVy + Math.sin(a) * spd,
+        vz: baseVz + rand(70, 240),
+        r: rand(3.0, 6.0),
+        life: rand(0.5, 1.15),
+        maxLife: 1.15,
+        color: pick(FROSTING_PALETTE),
+        gravity: 1380,
+      });
+    }
+  }
+
+  // Hot cocoa splash droplets + tumbling mini marshmallows!
+  burstCocoa3D(rx, ry, rz, count = 24) {
+    for (let i = 0; i < count && this.particles.length < 560; i++) {
+      const a = rand(0, Math.PI * 2);
+      const spd = rand(55, 230);
+      const isMarshmallow = i < 4;
+      this.particles.push({
+        type: isMarshmallow ? 'marshmallow' : 'water',
+        x: rx + rand(-18, 18),
+        y: ry + rand(-18, 18),
+        z: Math.max(10, rz + rand(-2, 10)),
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        vz: rand(140, 340),
+        r: isMarshmallow ? rand(4.5, 6.2) : rand(2.6, 5.6),
+        rot: rand(0, Math.PI * 2),
+        vrot: rand(-10, 10),
+        life: rand(0.48, 1.05),
+        maxLife: 1.05,
+        color: isMarshmallow ? '#fffaf2' : pick(COCOA_PALETTE),
+        gravity: 1350,
+      });
+    }
+  }
+
+  // Poofy white flour cloud puff (dough sheeter & flour sack!)
+  burstFlour3D(rx, ry, rz, count = 20) {
+    for (let i = 0; i < count && this.particles.length < 560; i++) {
+      const a = rand(0, Math.PI * 2);
+      const spd = rand(45, 210);
+      this.particles.push({
+        type: 'flour',
+        x: rx + rand(-14, 14),
+        y: ry + rand(-14, 14),
+        z: Math.max(4, rz + rand(-2, 12)),
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        vz: rand(55, 195),
+        r: rand(5.5, 12.5),
+        life: rand(0.5, 1.1),
+        maxLife: 1.1,
+        color: pick(FLOUR_PALETTE),
+        gravity: 240,
       });
     }
   }
@@ -1026,9 +1163,17 @@ export class EffectsManager {
           this.particles.splice(i, 1);
           continue;
         }
-      } else if (p.type === 'glass' || p.type === 'straw') {
+      } else if (p.type === 'frosting') {
+        if (p.z <= 0 && p.x >= 2 && p.x <= iso.roomW - 2 && p.y >= 2 && p.y <= iso.roomD - 2) {
+          if (Math.random() < 0.65) {
+            this.splatCustomFloor(iso, p.x, p.y, p.r * 1.15, p.color, 0.86);
+          }
+          this.particles.splice(i, 1);
+          continue;
+        }
+      } else if (p.type === 'glass' || p.type === 'straw' || p.type === 'crumb' || p.type === 'marshmallow') {
         p.rot += p.vrot * dt;
-        // Bounce shards / flutter straw lightly off interior floorboards
+        // Bounce shards / crumbs / flutter straw lightly off interior floorboards
         if (p.z <= 1 && p.x >= 0 && p.x <= iso.roomW && p.y >= 0 && p.y <= iso.roomD && p.vz < 0) {
           p.z = 1;
           p.vz = -p.vz * (p.type === 'straw' ? 0.18 : 0.32);
@@ -1036,6 +1181,10 @@ export class EffectsManager {
           p.vy *= 0.68;
           p.vrot *= 0.6;
         }
+      } else if (p.type === 'flour') {
+        p.r += dt * 11;
+        p.vx *= Math.pow(0.14, dt);
+        p.vy *= Math.pow(0.14, dt);
       } else if (p.type === 'fire') {
         p.r *= Math.pow(0.12, dt);
         p.vx *= Math.pow(0.1, dt);
@@ -1118,9 +1267,9 @@ export class EffectsManager {
       const svy = (p.vx + p.vy) * iso.isoY - p.vz;
 
       ctx.save();
-      ctx.globalAlpha = p.type === 'smoke' ? alpha * 0.48 : alpha;
+      ctx.globalAlpha = p.type === 'smoke' ? alpha * 0.48 : p.type === 'flour' ? alpha * 0.72 : alpha;
 
-      if (p.type === 'blood' || p.type === 'water') {
+      if (p.type === 'blood' || p.type === 'water' || p.type === 'frosting') {
         const ang = Math.atan2(svy, svx);
         const spd = Math.hypot(svx, svy);
         const elong = Math.min(2.4, 1 + spd * 0.0022);
@@ -1130,6 +1279,35 @@ export class EffectsManager {
         ctx.beginPath();
         ctx.ellipse(0, 0, p.r * elong, p.r * 0.78, 0, 0, Math.PI * 2);
         ctx.fill();
+        if (p.type === 'frosting') {
+          ctx.strokeStyle = 'rgba(42, 23, 16, 0.55)';
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
+        }
+      } else if (p.type === 'crumb') {
+        ctx.translate(scr.sx, scr.sy);
+        ctx.rotate(p.rot);
+        ctx.fillStyle = p.color;
+        ctx.strokeStyle = '#2a1710';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(-p.r * 0.8, -p.r * 0.6);
+        ctx.lineTo(p.r * 0.85, -p.r * 0.4);
+        ctx.lineTo(p.r * 0.65, p.r * 0.75);
+        ctx.lineTo(-p.r * 0.7, p.r * 0.55);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else if (p.type === 'marshmallow') {
+        ctx.translate(scr.sx, scr.sy);
+        ctx.rotate(p.rot);
+        ctx.fillStyle = p.color;
+        ctx.strokeStyle = '#2a1710';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(-p.r * 0.8, -p.r * 0.65, p.r * 1.6, p.r * 1.3, 2.5);
+        ctx.fill();
+        ctx.stroke();
       } else if (p.type === 'spark') {
         ctx.strokeStyle = p.color;
         ctx.lineWidth = p.r;
