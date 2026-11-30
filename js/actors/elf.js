@@ -32,6 +32,10 @@ const SKIN_TONES = ['#ffd6b5', '#f5be95', '#e4a374', '#ffe1c6'];
 const HAIR_COLORS = ['#6b3e26', '#d48c3b', '#3b2416', '#b84624', '#e8c05a'];
 
 const CHEERFUL_LINES = ['♪', '♫', 'Ho ho!', 'Almost done!', 'Paint!', 'Toy time!'];
+const STABLE_CHEERFUL_LINES = ['♪', '♫', 'Good deer!', 'Fresh hay!', 'Whoa there!', 'Barn duty!'];
+const CHEF_CHEERFUL_LINES = ['♪', '♫', 'Smells yum!', 'Fresh batch!', 'Warm & sweet!', 'Baking time!'];
+const STABLE_DELIVER_LINES = ['Carrot run!', 'Fresh feed!', 'Coming through!', 'Dinner time!'];
+const CHEF_DELIVER_LINES = ['Hot tray!', 'Fresh cookies!', 'Coming through!', 'Order up!'];
 const WORK_LINES = {
   hammer_train: ['Tap tap!', 'Choo choo!', 'Almost done!', 'Nailed it!', 'Tight fit!'],
   saw_wood: ['Measure twice!', 'Watch the fingers!', 'Smooth cut!', 'Nice grain!'],
@@ -49,7 +53,8 @@ const WORK_LINES = {
   // Stablehand chores!
   pitch_hay: ['Fresh hay!', 'Fluff fluff!', 'Cozy stall!', 'Watch the lantern!'],
   feed_carrot: ['Who wants carrots?', 'Good deer!', 'Crunchy treat!', 'Dinner time!'],
-  groom_stall: ['Brushing up!', 'Shiny hooves!', 'Stable duty!', 'Nice & neat!'],
+  groom_stall: ['Brushing coats!', 'Shiny hooves!', 'Stable duty!', 'Nice & neat!'],
+  fill_trough: ['Fresh water!', 'Fill it up!', 'Nice & cool!', 'Drink up, deer!'],
   check_gate: ['Latch looks good!', 'Roll call!', 'Ready to fly!', 'Sleigh prep!'],
   // Bakery chef chores!
   knead_dough: ['Roll it flat!', 'Pinch of spice!', 'More flour!', 'Smells yum!'],
@@ -314,7 +319,7 @@ export class Elf extends RagdollActor {
         const push = Math.sin(t * 7.2 + this.id) * 0.065 * L;
         placeLimb(3, 4, nx, ny, nz, 0.14 * L + push, -0.09 * L, nz - 0.05 * L, 0.14 * L, 0.13 * L, -1);
         placeLimb(5, 6, nx, ny, nz, 0.14 * L + push, 0.09 * L, nz - 0.05 * L, 0.14 * L, 0.13 * L, -1);
-      } else if (this.prop === 'brush' || this.prop === 'whisk' || this.workKind === 'whip_frosting' || this.workKind === 'stir_cocoa') {
+      } else if (this.prop === 'brush' || this.prop === 'curryBrush' || this.prop === 'whisk' || this.workKind === 'whip_frosting' || this.workKind === 'stir_cocoa') {
         const strokeX = Math.sin(t * 9.5 + this.id) * 0.06 * L;
         const strokeZ = Math.cos(t * 9.5 + this.id) * 0.05 * L;
         placeLimb(3, 4, nx, ny, nz, 0.06 * L, -0.11 * L, nz - 0.12 * L, 0.14 * L, 0.13 * L, -1);
@@ -341,7 +346,7 @@ export class Elf extends RagdollActor {
         const zOff = reachHigh ? 0.11 * L : -0.07 * L;
         placeLimb(3, 4, nx, ny, nz, (0.14 + sweep * 0.035) * L, (-0.07 + sweep * 0.055) * L, nz + zOff, 0.14 * L, 0.13 * L, -1);
         placeLimb(5, 6, nx, ny, nz, (0.16 + sweep * 0.035) * L, (0.07 + sweep * 0.055) * L, nz + zOff - 0.03 * L, 0.14 * L, 0.13 * L, -1);
-      } else if (this.prop === 'gift' || this.prop === 'carrot' || this.prop === 'cookieTray') {
+      } else if (this.prop === 'gift' || this.prop === 'carrot' || this.prop === 'cookieTray' || this.prop === 'bucket') {
         const bobGift = Math.sin(t * 6.0 + this.id) * 0.035 * L;
         placeLimb(3, 4, nx, ny, nz, 0.16 * L, -0.07 * L, nz - 0.09 * L + bobGift, 0.14 * L, 0.13 * L, -1);
         placeLimb(5, 6, nx, ny, nz, 0.17 * L, 0.07 * L, nz - 0.09 * L + bobGift, 0.14 * L, 0.13 * L, -1);
@@ -351,7 +356,7 @@ export class Elf extends RagdollActor {
         placeLimb(3, 4, nx, ny, nz, 0.09 * L, -0.10 * L, nz - 0.12 * L, 0.14 * L, 0.13 * L, -1);
         placeLimb(5, 6, nx, ny, nz, (0.17 + swing * 0.04) * L, 0.09 * L, nz + (swing * 0.16 - 0.02) * L, 0.14 * L, 0.13 * L, -1);
       }
-    } else if (this.prop === 'gift' || this.prop === 'plank' || this.prop === 'mop' || this.prop === 'pitchfork' || this.prop === 'carrot' || this.prop === 'rollingPin' || this.prop === 'cookieTray') {
+    } else if (this.prop === 'gift' || this.prop === 'plank' || this.prop === 'mop' || this.prop === 'pitchfork' || this.prop === 'carrot' || this.prop === 'rollingPin' || this.prop === 'cookieTray' || this.prop === 'bucket') {
       placeLimb(3, 4, nx, ny, nz, 0.14 * L, -0.07 * L, nz - 0.11 * L, 0.14 * L, 0.13 * L, -1);
       placeLimb(5, 6, nx, ny, nz, 0.16 * L, 0.07 * L, nz - 0.11 * L, 0.14 * L, 0.13 * L, -1);
     } else if (this.prop === 'list') {
@@ -991,6 +996,8 @@ export class Elf extends RagdollActor {
       fx.emitCraftSparkle3D(wp.x, wp.y, wp.z, '#ffe066', 3);
     } else if (this.workKind === 'pitch_hay' || this.prop === 'pitchfork') {
       fx.burstStraw3D(wp.x, wp.y, wp.z, 4);
+    } else if (this.workKind === 'fill_trough' || this.prop === 'bucket') {
+      fx.burstWater3D(wp.x, wp.y, wp.z, 5);
     } else if (this.workKind === 'feed_carrot' || this.workKind === 'groom_stall') {
       fx.emitCraftSparkle3D(wp.x, wp.y, wp.z, '#ffe066', 3);
     } else if (this.prop === 'brush') {
@@ -1305,7 +1312,8 @@ export class Elf extends RagdollActor {
 
         if (this.speechCooldown <= 0 && Math.random() < dt * 0.28) {
           this.speechCooldown = rand(5.2, 10.5);
-          const lines = WORK_LINES[this.workKind] || CHEERFUL_LINES;
+          const fallback = this.isStablehand ? STABLE_CHEERFUL_LINES : this.isChef ? CHEF_CHEERFUL_LINES : CHEERFUL_LINES;
+          const lines = WORK_LINES[this.workKind] || fallback;
           const scr = isoToScreen(iso, this.p[0].x, this.p[0].y, this.p[0].z);
           fx.addSpeechPopup(scr.sx, scr.sy - 42, pick(lines), false, this.p[0]);
         }
@@ -1339,9 +1347,11 @@ export class Elf extends RagdollActor {
 
           if (this.speechCooldown <= 0 && Math.random() < dt * 0.14) {
             this.speechCooldown = rand(6.0, 12.0);
+            const fallback = this.isStablehand ? STABLE_CHEERFUL_LINES : this.isChef ? CHEF_CHEERFUL_LINES : CHEERFUL_LINES;
+            const deliverLines = this.isStablehand ? STABLE_DELIVER_LINES : this.isChef ? CHEF_DELIVER_LINES : WORK_LINES.deliver;
             const lines = this.cleanupTarget
-              ? (WORK_LINES[this.workKind] || CHEERFUL_LINES)
-              : (this.carryingGift ? WORK_LINES.deliver : CHEERFUL_LINES);
+              ? (WORK_LINES[this.workKind] || fallback)
+              : (this.carryingGift ? deliverLines : fallback);
             const scr = isoToScreen(iso, this.p[0].x, this.p[0].y, this.p[0].z);
             fx.addSpeechPopup(scr.sx, scr.sy - 42, pick(lines), false, this.p[0]);
           }
@@ -1711,6 +1721,41 @@ export class Elf extends RagdollActor {
         ctx.fillRect(-2 * s, -15 * s, 4 * s, 17 * s); ctx.strokeRect(-2 * s, -15 * s, 4 * s, 17 * s);
         ctx.fillStyle = '#d9382e';
         ctx.beginPath(); ctx.roundRect(-7.5 * s, -21 * s, 15 * s, 7.5 * s, 3); ctx.fill(); ctx.stroke();
+        ctx.restore();
+      } else if (this.prop === 'curryBrush' && !S[4].cut && !S[5].cut) {
+        // Oval wooden horse-grooming curry brush with tan bristles (no paint!)
+        const rh = scr[6], re = scr[5];
+        ctx.save();
+        ctx.translate(rh.sx, rh.sy);
+        ctx.rotate(Math.atan2(rh.sy - re.sy, rh.sx - re.sx) - 0.25 * this.dir);
+        ctx.fillStyle = '#e6c88a'; ctx.strokeStyle = INK; ctx.lineWidth = 1.9;
+        ctx.beginPath(); ctx.ellipse(0, -4 * s, 6.2 * s, 4.2 * s, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#a66232';
+        ctx.beginPath(); ctx.ellipse(0, -6.5 * s, 5.8 * s, 3.4 * s, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.strokeStyle = '#5c2f14'; ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.moveTo(-4 * s, -6.5 * s); ctx.lineTo(4 * s, -6.5 * s); ctx.stroke();
+        ctx.restore();
+      } else if (this.prop === 'bucket' && !S[4].cut && !S[5].cut) {
+        // Wooden & iron-banded stable water bucket!
+        const gx = (scr[4].sx + scr[6].sx) * 0.5;
+        const gy = (scr[4].sy + scr[6].sy) * 0.5 + 3 * s;
+        ctx.save();
+        ctx.translate(gx, gy);
+        // Wire bail handle
+        ctx.strokeStyle = INK; ctx.lineWidth = 2.0;
+        ctx.beginPath(); ctx.arc(0, -5 * s, 6.5 * s, Math.PI, 0); ctx.stroke();
+        // Tapered wooden pail
+        ctx.fillStyle = '#a86b3a'; ctx.strokeStyle = INK; ctx.lineWidth = 2.1;
+        ctx.beginPath();
+        ctx.moveTo(-7.5 * s, -4 * s); ctx.lineTo(7.5 * s, -4 * s);
+        ctx.lineTo(5.8 * s, 8 * s); ctx.lineTo(-5.8 * s, 8 * s);
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
+        // Water surface glint inside rim + iron band
+        ctx.fillStyle = '#6ec8e8';
+        ctx.beginPath(); ctx.ellipse(0, -4 * s, 6.6 * s, 2.2 * s, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.strokeStyle = '#4a525c'; ctx.lineWidth = 2.0;
+        ctx.beginPath(); ctx.moveTo(-6.6 * s, 2.5 * s); ctx.lineTo(6.6 * s, 2.5 * s); ctx.stroke();
         ctx.restore();
       } else if (this.prop === 'brush' && !S[4].cut && !S[5].cut) {
         const rh = scr[6], re = scr[5];

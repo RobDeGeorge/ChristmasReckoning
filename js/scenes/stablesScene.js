@@ -178,9 +178,9 @@ export class StablesScene extends BaseIsoScene {
     // Stablehand Elf Stations
     const stations = [
       { id: 'pitch_right', x: 364, y: 285, face: 0, kind: 'pitch_hay', tools: ['pitchfork'], workPoint: { x: 402, y: 285, z: 36 }, weight: 2.2, nextChain: 'deliver' },
-      { id: 'tend_stall_1', x: 156, y: 182, face: Math.PI, kind: 'groom_stall', tools: ['brush', 'carrot'], workPoint: { x: 112, y: 182, z: 36 }, weight: 1.9 },
+      { id: 'tend_stall_1', x: 156, y: 182, face: Math.PI, kind: 'groom_stall', tools: ['curryBrush', 'carrot'], workPoint: { x: 112, y: 182, z: 36 }, weight: 1.9 },
       { id: 'tend_stall_2', x: 156, y: 322, face: Math.PI, kind: 'groom_stall', tools: ['pitchfork', 'carrot'], workPoint: { x: 112, y: 322, z: 36 }, weight: 1.9 },
-      { id: 'trough_fill', x: 379, y: 114, face: -Math.PI * 0.5, kind: 'groom_stall', tools: ['brush', 'list'], workPoint: { x: 379, y: 66, z: 36 }, weight: 1.4 },
+      { id: 'trough_fill', x: 379, y: 114, face: -Math.PI * 0.5, kind: 'fill_trough', tools: ['bucket'], workPoint: { x: 379, y: 66, z: 36 }, weight: 1.6 },
       { id: 'carrot_fetch', x: 268, y: 451, face: 0, kind: 'feed_carrot', tools: ['carrot'], workPoint: { x: 308, y: 451, z: 42 }, weight: 1.8, isDelivery: true, deliveryProp: 'carrot' },
       { id: 'gate_check', x: 206, y: 64, face: -Math.PI * 0.5, kind: 'check_gate', tools: ['list', 'hammer'], workPoint: { x: 206, y: 14, z: 54 }, weight: 1.2 },
     ];
