@@ -342,8 +342,8 @@ export class Penguin extends RagdollActor {
       this.signMessId = null;
       if (this.speechCooldown <= 0) {
         this.speechCooldown = 2.5;
-        const wp = sign.localToWorld(this.signLx, this.signLy);
-        fx.addSpeechPopup(wp.x, wp.y - 36, pick(PENGUIN_LINES.retreat), true);
+        const scr = isoToScreen(iso, this.p[0].x, this.p[0].y, this.p[0].z);
+        fx.addSpeechPopup(scr.sx, Math.max(36, scr.sy - 34), pick(PENGUIN_LINES.retreat), true, this.p[0], -34);
         audio.playPenguinChirp(0.85);
       }
     }
@@ -361,8 +361,8 @@ export class Penguin extends RagdollActor {
 
       if (this.peekTimer > 0.28 && this.speechCooldown <= 0) {
         this.speechCooldown = rand(4.5, 8.0);
-        const wp = sign.localToWorld(this.signLx, this.signLy);
-        fx.addSpeechPopup(wp.x, wp.y - 34, pick(PENGUIN_LINES.peek), false);
+        const scr = isoToScreen(iso, this.p[0].x, this.p[0].y, this.p[0].z);
+        fx.addSpeechPopup(scr.sx, Math.max(36, scr.sy - 34), pick(PENGUIN_LINES.peek), false, this.p[0], -34);
         audio.playPenguinChirp(0.55);
       }
 
@@ -417,8 +417,8 @@ export class Penguin extends RagdollActor {
         this.signMode = 'retreat';
         if (this.speechCooldown <= 0) {
           this.speechCooldown = 3.0;
-          const wp = sign.localToWorld(this.signLx, this.signLy);
-          fx.addSpeechPopup(wp.x, wp.y - 34, pick(PENGUIN_LINES.done), false);
+          const scr = isoToScreen(iso, this.p[0].x, this.p[0].y, this.p[0].z);
+          fx.addSpeechPopup(scr.sx, Math.max(36, scr.sy - 34), pick(PENGUIN_LINES.done), false, this.p[0], -34);
           audio.playPenguinChirp(0.6);
         }
       } else {
@@ -453,8 +453,8 @@ export class Penguin extends RagdollActor {
 
             if (this.speechCooldown <= 0 && Math.random() < 0.28) {
               this.speechCooldown = rand(4.5, 8.5);
-              const wp = sign.localToWorld(this.signLx, this.signLy);
-              fx.addSpeechPopup(wp.x, wp.y - 36, pick(PENGUIN_LINES.clean), false);
+              const scr = isoToScreen(iso, this.p[0].x, this.p[0].y, this.p[0].z);
+              fx.addSpeechPopup(scr.sx, Math.max(36, scr.sy - 34), pick(PENGUIN_LINES.clean), false, this.p[0], -34);
               if (Math.random() < 0.45) audio.playPenguinChirp(0.45);
             }
             if (finished) {

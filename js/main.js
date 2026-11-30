@@ -1406,6 +1406,9 @@ function updateSignPenguins(dt, t) {
       sharedSignPenguins.splice(i, 1);
     }
   }
+  if (sharedSignPenguins.length > 0) {
+    fx.syncAnchoredPopups(layout.iso);
+  }
 }
 
 let frameParity = 0;

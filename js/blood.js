@@ -1358,6 +1358,17 @@ export class EffectsManager {
     }
   }
 
+  // Re-sync anchored speech bubbles after post-sim pose updates (e.g., sign-cleaning penguins)
+  syncAnchoredPopups(iso) {
+    for (let i = 0; i < this.popups.length; i++) {
+      const pop = this.popups[i];
+      if (!pop.anchor3D) continue;
+      const scr = isoToScreen(iso, pop.anchor3D.x, pop.anchor3D.y, pop.anchor3D.z);
+      pop.x = scr.sx;
+      pop.y = Math.max(36, scr.sy + pop.offsetY - Math.min(8, pop.age * 5));
+    }
+  }
+
   renderRoomSplatters(ctx, iso, windows = null) {
     // 1. Back-Left wall splatters (x = 0, broken windows masked out!)
     if (this.hasWallLeftSplats) {
