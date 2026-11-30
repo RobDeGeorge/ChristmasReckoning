@@ -12,6 +12,47 @@ function clampNum(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
+// Track webfont readiness so cached text (countdown sign, door plaques, chalkboards)
+// automatically refreshes once Fredoka / Patrick Hand finish loading.
+let fontsGen = 0;
+if (typeof document !== 'undefined' && document.fonts && document.fonts.ready) {
+  document.fonts.ready.then(() => { fontsGen++; });
+}
+
+// Keep at most 2 full-resolution static room-shell caches alive globally (active + previous scene)
+// so scene switching stays instant while VRAM stays tightly bounded.
+const largeShellCacheLRU = [];
+const MAX_LARGE_SHELL_CACHES = 2;
+
+function touchLargeShellCache(scene) {
+  const idx = largeShellCacheLRU.indexOf(scene);
+  if (idx !== -1) largeShellCacheLRU.splice(idx, 1);
+  largeShellCacheLRU.push(scene);
+  while (largeShellCacheLRU.length > MAX_LARGE_SHELL_CACHES) {
+    const oldest = largeShellCacheLRU.shift();
+    if (oldest && oldest !== scene && oldest._shellCache) {
+      oldest._shellCache.canvas.width = 1;
+      oldest._shellCache.canvas.height = 1;
+      oldest._shellCache = null;
+    }
+  }
+}
+
+// Shared offscreen cache for the countdown sign wooden plaque body (regenerated once per second)
+const SIGN_CACHE_PAD = 18;
+const sharedSignPlaque = {
+  canvas: null,
+  ctx: null,
+  key: '',
+};
+
+// Shared full-resolution opaque backdrop gradient cache (1:1 integer blit = ~0.38ms vs 8.8ms!)
+const sharedBackdrop = {
+  canvas: null,
+  ctx: null,
+  key: '',
+};
+
 export class BaseIsoScene {
   constructor(meta = {}) {
     this.id = meta.id ?? 'base';
@@ -56,6 +97,9 @@ export class BaseIsoScene {
     this.plaqueTiltVel = 0;
 
     this.paperPattern = null;
+    this._bgGradCanvas = null;
+    this._bgGradKey = '';
+    this._shellCache = null;
   }
 
   getEffectsConfig() {
@@ -685,22 +729,81 @@ export class BaseIsoScene {
     const glowY = counterOnly
       ? worldH * 0.5
       : iso.originY + (roomW + roomD) * iso.isoY * 0.45;
-    const bgGrad = ctx.createRadialGradient(
-      glowX,
-      glowY,
-      counterOnly ? 40 : 80,
-      glowX,
-      worldH * 0.5,
-      Math.max(worldW, worldH) * 0.78
-    );
-    bgGrad.addColorStop(0, stops[0]);
-    bgGrad.addColorStop(0.55, stops[1]);
-    bgGrad.addColorStop(1, stops[2]);
-    ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, worldW, worldH);
+
+    const tm = ctx.getTransform();
+    const axisAligned = Math.abs(tm.b) < 1e-4 && Math.abs(tm.c) < 1e-4;
+    const scale = Math.max(0.1, Math.hypot(tm.a, tm.b));
+    const pw = Math.max(1, Math.round(worldW * scale));
+    const ph = Math.max(1, Math.round(worldH * scale));
+
+    if (axisAligned && pw >= 600) {
+      const key = `${pw}x${ph}|${counterOnly ? 1 : 0}|${Math.round(glowX)}|${Math.round(glowY)}|${stops[0]}|${stops[1]}|${stops[2]}`;
+      if (!sharedBackdrop.canvas || sharedBackdrop.key !== key) {
+        if (!sharedBackdrop.canvas) {
+          sharedBackdrop.canvas = document.createElement('canvas');
+          sharedBackdrop.ctx = sharedBackdrop.canvas.getContext('2d', { alpha: false });
+        }
+        if (sharedBackdrop.canvas.width !== pw || sharedBackdrop.canvas.height !== ph) {
+          sharedBackdrop.canvas.width = pw;
+          sharedBackdrop.canvas.height = ph;
+        }
+        const g = sharedBackdrop.ctx;
+        g.setTransform(scale, 0, 0, scale, 0, 0);
+        const bgGrad = g.createRadialGradient(
+          glowX,
+          glowY,
+          counterOnly ? 40 : 80,
+          glowX,
+          worldH * 0.5,
+          Math.max(worldW, worldH) * 0.78
+        );
+        bgGrad.addColorStop(0, stops[0]);
+        bgGrad.addColorStop(0.55, stops[1]);
+        bgGrad.addColorStop(1, stops[2]);
+        g.fillStyle = bgGrad;
+        g.fillRect(0, 0, worldW + 2, worldH + 2);
+        sharedBackdrop.key = key;
+      }
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, Math.round(tm.e), Math.round(tm.f));
+      ctx.drawImage(sharedBackdrop.canvas, 0, 0);
+      ctx.restore();
+    } else {
+      const key = `${Math.round(worldW)}x${Math.round(worldH)}|${counterOnly ? 1 : 0}|${Math.round(glowX)}|${Math.round(glowY)}|${stops[0]}|${stops[1]}|${stops[2]}`;
+      if (!this._bgGradCanvas || this._bgGradKey !== key) {
+        const bw = 256;
+        const bh = 144;
+        if (!this._bgGradCanvas) {
+          const c = document.createElement('canvas');
+          c.width = bw;
+          c.height = bh;
+          this._bgGradCanvas = c;
+        }
+        const g = this._bgGradCanvas.getContext('2d', { alpha: false });
+        const sx = bw / Math.max(1, worldW);
+        const sy = bh / Math.max(1, worldH);
+        const rScale = Math.max(sx, sy);
+        const bgGrad = g.createRadialGradient(
+          glowX * sx,
+          glowY * sy,
+          (counterOnly ? 40 : 80) * rScale,
+          glowX * sx,
+          bh * 0.5,
+          Math.max(worldW, worldH) * 0.78 * rScale
+        );
+        bgGrad.addColorStop(0, stops[0]);
+        bgGrad.addColorStop(0.55, stops[1]);
+        bgGrad.addColorStop(1, stops[2]);
+        g.fillStyle = bgGrad;
+        g.fillRect(0, 0, bw, bh);
+        this._bgGradKey = key;
+      }
+      ctx.drawImage(this._bgGradCanvas, 0, 0, worldW, worldH);
+    }
 
     ctx.fillStyle = '#fff5c0';
-    for (const st of this.bgStars) {
+    for (let i = 0; i < this.bgStars.length; i++) {
+      const st = this.bgStars[i];
       const tw = 0.35 + 0.55 * (0.5 + 0.5 * Math.sin(time * 2.4 + st.phase));
       ctx.globalAlpha = tw;
       ctx.beginPath();
@@ -708,6 +811,86 @@ export class BaseIsoScene {
       ctx.fill();
     }
     ctx.globalAlpha = 1;
+  }
+
+  // Helper: clip to the isometric floor diamond (for dynamic floor glows)
+  _clipFloorDiamond(ctx, iso) {
+    const { roomW, roomD } = iso;
+    ctx.beginPath();
+    this._tracePoly(ctx, iso, [[0, 0, 0], [roomW, 0, 0], [roomW, roomD, 0], [0, roomD, 0]]);
+    ctx.clip();
+  }
+
+  // Cached static room-shell wrapper: renders static walls/floors/decor + paper grain into an
+  // offscreen canvas only on layout/window/font change, then blits 1:1 and runs dynamic overlays.
+  _renderCachedShell(ctx, layout, time, skipBackdrop, renderStatic, renderDynamic) {
+    if (!skipBackdrop) {
+      this.renderBackdrop(ctx, layout, time);
+    }
+
+    const { worldW, worldH, iso } = layout;
+    const wins = layout.windows || this.windows;
+    let brokenMask = 0;
+    if (wins) {
+      for (let i = 0; i < wins.length; i++) {
+        if (wins[i].broken) brokenMask |= (1 << i);
+      }
+    }
+
+    const tm = ctx.getTransform();
+    const axisAligned = Math.abs(tm.b) < 1e-4 && Math.abs(tm.c) < 1e-4;
+    const scale = Math.max(0.1, Math.hypot(tm.a, tm.b));
+    const pw = Math.max(1, Math.round(worldW * scale));
+    const ph = Math.max(1, Math.round(worldH * scale));
+    const layoutKey = `${worldW.toFixed(1)}x${worldH.toFixed(1)}|${iso.originX.toFixed(1)},${iso.originY.toFixed(1)}|${iso.isoX.toFixed(4)},${iso.isoY.toFixed(4)}|${brokenMask}|${fontsGen}`;
+
+    let cache = this._shellCache;
+    const needsRebuild =
+      !cache ||
+      cache.layoutKey !== layoutKey ||
+      cache.scale < scale * 0.99 ||
+      (pw >= 1000 && (cache.canvas.width !== pw || cache.canvas.height !== ph));
+
+    if (needsRebuild) {
+      if (!cache) {
+        const canvas = document.createElement('canvas');
+        cache = { canvas, ctx: canvas.getContext('2d'), layoutKey: '', scale: 0 };
+        this._shellCache = cache;
+      }
+      if (cache.canvas.width !== pw || cache.canvas.height !== ph) {
+        cache.canvas.width = pw;
+        cache.canvas.height = ph;
+      }
+      const sc = cache.ctx;
+      sc.setTransform(1, 0, 0, 1, 0, 0);
+      sc.clearRect(0, 0, pw, ph);
+      sc.save();
+      sc.setTransform(scale, 0, 0, scale, 0, 0);
+      renderStatic.call(this, sc, layout);
+      const pat = this._ensurePaperPattern(sc);
+      if (pat) {
+        sc.fillStyle = pat;
+        sc.fillRect(0, 0, worldW, worldH);
+      }
+      sc.restore();
+      cache.layoutKey = layoutKey;
+      cache.scale = scale;
+      if (pw >= 1000) touchLargeShellCache(this);
+    } else if (cache.canvas.width >= 1000) {
+      touchLargeShellCache(this);
+    }
+
+    if (axisAligned && cache.canvas.width === pw && cache.canvas.height === ph) {
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, Math.round(tm.e), Math.round(tm.f));
+      ctx.drawImage(cache.canvas, 0, 0);
+      ctx.restore();
+    } else {
+      ctx.drawImage(cache.canvas, 0, 0, worldW, worldH);
+    }
+    if (renderDynamic) {
+      renderDynamic.call(this, ctx, layout, time);
+    }
   }
 
   // Centerpiece Swinging / Ragdoll "CHRISTMAS RECKONING" Countdown Sign
@@ -835,15 +1018,62 @@ export class BaseIsoScene {
     ctx.translate(sign.cx, sign.cy);
     ctx.rotate(sign.angle);
 
+    if (cd.isChristmas) {
+      this._drawCountdownPlaqueBody(ctx, sign.w, sign.h, cd, time);
+    } else {
+      const tm = ctx.getTransform();
+      const rawScale = clampNum(Math.hypot(tm.a, tm.b), 0.5, 2.5);
+      const cacheScale = Math.max(0.5, Math.round(rawScale * 4) / 4);
+      const pad = SIGN_CACHE_PAD;
+      const cw = sign.w + pad * 2;
+      const ch = sign.h + pad * 2;
+      const key = `${cd.days}:${cd.hours}:${cd.minutes}:${cd.seconds}|${sign.w}|${sign.h}|${cacheScale}|${fontsGen}`;
+      if (!sharedSignPlaque.canvas || sharedSignPlaque.key !== key) {
+        const pw = Math.ceil(cw * cacheScale);
+        const ph = Math.ceil(ch * cacheScale);
+        if (!sharedSignPlaque.canvas) {
+          sharedSignPlaque.canvas = document.createElement('canvas');
+          sharedSignPlaque.ctx = sharedSignPlaque.canvas.getContext('2d');
+        }
+        if (sharedSignPlaque.canvas.width !== pw || sharedSignPlaque.canvas.height !== ph) {
+          sharedSignPlaque.canvas.width = pw;
+          sharedSignPlaque.canvas.height = ph;
+        }
+        const sc = sharedSignPlaque.ctx;
+        sc.setTransform(1, 0, 0, 1, 0, 0);
+        sc.clearRect(0, 0, pw, ph);
+        sc.save();
+        sc.setTransform(cacheScale, 0, 0, cacheScale, cw * 0.5 * cacheScale, ch * 0.5 * cacheScale);
+        this._drawCountdownPlaqueBody(sc, sign.w, sign.h, cd, time);
+        sc.restore();
+        sharedSignPlaque.key = key;
+      }
+      ctx.drawImage(sharedSignPlaque.canvas, -halfW - pad, -halfH - pad, cw, ch);
+    }
+
+    if (signBloodCanvas) {
+      ctx.save();
+      ctx.beginPath(); ctx.roundRect(-halfW, -halfH, sign.w, sign.h, 20); ctx.clip();
+      ctx.drawImage(signBloodCanvas, -halfW, -halfH);
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  _drawCountdownPlaqueBody(ctx, w, h, cd, time) {
+    const halfW = w * 0.5;
+    const halfH = h * 0.5;
+
     ctx.fillStyle = '#b9763c';
     ctx.strokeStyle = INK;
     ctx.lineWidth = 4;
-    ctx.beginPath(); ctx.roundRect(-halfW, -halfH, sign.w, sign.h, 20); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.roundRect(-halfW, -halfH, w, h, 20); ctx.fill(); ctx.stroke();
 
     ctx.fillStyle = '#fff5e0';
     ctx.strokeStyle = '#7e4820';
     ctx.lineWidth = 2.8;
-    ctx.beginPath(); ctx.roundRect(-halfW + 11, -halfH + 11, sign.w - 22, sign.h - 22, 13); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.roundRect(-halfW + 11, -halfH + 11, w - 22, h - 22, 13); ctx.fill(); ctx.stroke();
 
     for (const [rx, ry] of [[-halfW + 44, -halfH + 4], [halfW - 44, -halfH + 4]]) {
       ctx.fillStyle = '#f4c542';
@@ -908,15 +1138,6 @@ export class BaseIsoScene {
 
     this._drawHollySprig(ctx, -halfW + 10, -halfH + 10, -0.3);
     this._drawHollySprig(ctx, halfW - 10, -halfH + 10, 0.3);
-
-    if (signBloodCanvas) {
-      ctx.save();
-      ctx.beginPath(); ctx.roundRect(-halfW, -halfH, sign.w, sign.h, 20); ctx.clip();
-      ctx.drawImage(signBloodCanvas, -halfW, -halfH);
-      ctx.restore();
-    }
-
-    ctx.restore();
   }
 
   // ---- Shared Christmas wall decorations ----

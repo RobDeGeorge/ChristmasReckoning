@@ -989,10 +989,12 @@ export class GuardHallScene extends BaseIsoScene {
 
   // ---- Layer 1: Isometric Cutaway Guard Hall Shell ----
   renderRoomShell(ctx, layout, time, skipBackdrop = false) {
-    const { worldW, worldH, iso, door, windows, patrolRoute, drum } = layout;
-    const { roomW, roomD, wallH } = iso;
+    this._renderCachedShell(ctx, layout, time, skipBackdrop, this._renderStaticShell, this._renderDynamicShell);
+  }
 
-    if (!skipBackdrop) this.renderBackdrop(ctx, layout, time);
+  _renderStaticShell(ctx, layout) {
+    const { iso, door, windows, patrolRoute } = layout;
+    const { roomW, roomD, wallH } = iso;
 
     this._poly(ctx, iso, [[0, 0, -34], [roomW, 0, -34], [roomW, roomD, -34], [0, roomD, -34]], 'rgba(6, 6, 16, 0.45)', null, 0);
 
@@ -1086,8 +1088,24 @@ export class GuardHallScene extends BaseIsoScene {
     ctx.setLineDash([10, 9]);
     this._poly(ctx, iso, patrolRoute.map((p) => [p.x, p.y, 0]), null, 'rgba(255, 244, 214, 0.5)', 3);
     ctx.restore();
+    ctx.restore();
 
-    // Flickering candlelight pooling on the floor round each candelabra
+    // Static regimental banners, garland, wreath, window frames & door frame
+    this._drawBanner(ctx, iso, 'left', 292, 344, 98, 186, '#b3302b', '#86211d');
+    this._drawBanner(ctx, iso, 'right', 322, 372, 104, 190, '#2f8a48', '#1d5e30');
+    this._drawWallGarland(ctx, iso, 'left', 124, 250, 150, { swags: 2, sag: 9 });
+    this._drawFestiveWreath(ctx, iso, 'left', 187, 106, 17);
+
+    for (const win of windows || this.windows) this._drawHallWindowStatic(ctx, iso, win);
+    this._drawHallDoorFrame(ctx, iso, door);
+  }
+
+  _renderDynamicShell(ctx, layout, time) {
+    const { iso, windows, drum } = layout;
+
+    // Flickering candlelight & drum boom glow bounded to their actual radii!
+    ctx.save();
+    this._clipFloorDiamond(ctx, iso);
     for (const c of layout.candles) {
       const cg = isoToScreen(iso, c.x + 14, c.y + 14, 0);
       const rad = 96 * (0.93 + Math.sin(time * 10 + c.x) * 0.05) * (this.candleFlare > 0 ? 1.2 : 1);
@@ -1095,10 +1113,9 @@ export class GuardHallScene extends BaseIsoScene {
       g.addColorStop(0, 'rgba(255, 190, 80, 0.30)');
       g.addColorStop(1, 'rgba(255, 150, 40, 0)');
       ctx.fillStyle = g;
-      ctx.fillRect(0, 0, worldW, worldH);
+      ctx.fillRect(cg.sx - rad, cg.sy - rad, rad * 2, rad * 2);
     }
 
-    // Warm glow pooling round the drum when it has just been struck
     if (this.drumBoom > 0) {
       const dg = isoToScreen(iso, drum.x, drum.y, 0);
       const rad = 150 * (1 - this.drumBoom * 0.5);
@@ -1106,20 +1123,13 @@ export class GuardHallScene extends BaseIsoScene {
       g.addColorStop(0, `rgba(255, 224, 102, ${0.32 * (this.drumBoom / 0.5)})`);
       g.addColorStop(1, 'rgba(255, 224, 102, 0)');
       ctx.fillStyle = g;
-      ctx.fillRect(0, 0, worldW, worldH);
+      ctx.fillRect(dg.sx - rad, dg.sy - rad, rad * 2, rad * 2);
     }
     ctx.restore();
 
-    this._drawHallWallDecor(ctx, iso, time);
-
-    for (const win of windows || this.windows) this._drawHallWindow(ctx, iso, win, time);
-    this._drawHallDoorFrame(ctx, iso, door);
-
-    const pat = this._ensurePaperPattern(ctx);
-    if (pat) {
-      ctx.fillStyle = pat;
-      ctx.fillRect(0, 0, worldW, worldH);
-    }
+    for (const win of windows || this.windows) this._drawHallWindowDynamic(ctx, iso, win, time);
+    this._drawWallLights(ctx, iso, 'right', 300, 514, 206, time, { segs: 3, sag: 20, seed: 4 });
+    this._drawWallStockings(ctx, iso, 'right', [412, 438, 464], 132, time, ['#d9382e', '#3c9a4c', '#f4c542']);
   }
 
   // Regimental banner hanging flat on a wall, with a swallow-tail hem and a gold star.
@@ -1157,7 +1167,7 @@ export class GuardHallScene extends BaseIsoScene {
     this._drawWallStockings(ctx, iso, 'right', [412, 438, 464], 132, time, ['#d9382e', '#3c9a4c', '#f4c542']);
   }
 
-  _drawHallWindow(ctx, iso, win, time) {
+  _drawHallWindowStatic(ctx, iso, win) {
     const { a0, a1, z0, z1, broken } = win;
     const pt = (a, z) => isoToScreen(iso, 0, a, z);
     const wPt = (u, v) => pt(a0 + (a1 - a0) * u, z0 + (z1 - z0) * v);
@@ -1180,12 +1190,6 @@ export class GuardHallScene extends BaseIsoScene {
       ctx.beginPath(); ctx.arc(mp.sx, mp.sy, 10, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#17274d';
       ctx.beginPath(); ctx.arc(mp.sx + 4, mp.sy - 2, 8.8, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
-      for (let i = 0; i < 18; i++) {
-        const sf = this.snowflakes[i];
-        const sp = wPt((sf.u + Math.sin(time * 1.4 + sf.drift) * 0.04 + 1) % 1, 1 - sf.v);
-        ctx.beginPath(); ctx.arc(sp.sx, sp.sy, sf.r * 0.85, 0, Math.PI * 2); ctx.fill();
-      }
     } else {
       ctx.fillStyle = 'rgba(205, 240, 255, 0.72)'; ctx.strokeStyle = INK; ctx.lineWidth = 1.6;
       for (const tri of [
@@ -1218,6 +1222,42 @@ export class GuardHallScene extends BaseIsoScene {
     ctx.strokeStyle = INK; ctx.lineWidth = 2.6; ctx.stroke();
 
     this._isoBox(ctx, iso, 0, a0 - 6, z0 - 6, 11, a1 + 6, z0 + 2, { top: '#f7ecd0', left: '#8a5a2c', right: '#6e4421' }, 2.2);
+    ctx.restore();
+  }
+
+  _drawHallWindowDynamic(ctx, iso, win, time) {
+    if (win.broken) return;
+    const { a0, a1, z0, z1 } = win;
+    const pt = (a, z) => isoToScreen(iso, 0, a, z);
+    const wPt = (u, v) => pt(a0 + (a1 - a0) * u, z0 + (z1 - z0) * v);
+    const p00 = pt(a0, z0), p10 = pt(a1, z0), p11 = pt(a1, z1), p01 = pt(a0, z1);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(p00.sx, p00.sy); ctx.lineTo(p10.sx, p10.sy); ctx.lineTo(p11.sx, p11.sy); ctx.lineTo(p01.sx, p01.sy);
+    ctx.closePath();
+    ctx.clip();
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+    ctx.beginPath();
+    for (let i = 0; i < 18; i++) {
+      const sf = this.snowflakes[i];
+      const sp = wPt((sf.u + Math.sin(time * 1.4 + sf.drift) * 0.04 + 1) % 1, 1 - sf.v);
+      const r = sf.r * 0.85;
+      ctx.moveTo(sp.sx + r, sp.sy);
+      ctx.arc(sp.sx, sp.sy, r, 0, Math.PI * 2);
+    }
+    ctx.fill();
+
+    ctx.strokeStyle = '#f0bb3a'; ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    for (const u of [1 / 3, 2 / 3]) {
+      const v0 = wPt(u, 0), v1 = wPt(u, 1);
+      ctx.moveTo(v0.sx, v0.sy); ctx.lineTo(v1.sx, v1.sy);
+    }
+    const hL = wPt(0, 0.5), hR = wPt(1, 0.5);
+    ctx.moveTo(hL.sx, hL.sy); ctx.lineTo(hR.sx, hR.sy);
+    ctx.stroke();
     ctx.restore();
   }
 

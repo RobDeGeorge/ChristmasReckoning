@@ -615,12 +615,12 @@ export class StablesScene extends BaseIsoScene {
   }
 
   renderRoomShell(ctx, layout, time, skipBackdrop = false) {
-    const { worldW, worldH, iso, lantern, door, windows, hayBays } = layout;
-    const { roomW, roomD, wallH } = iso;
+    this._renderCachedShell(ctx, layout, time, skipBackdrop, this._renderStaticShell, this._renderDynamicShell);
+  }
 
-    if (!skipBackdrop) {
-      this.renderBackdrop(ctx, layout, time);
-    }
+  _renderStaticShell(ctx, layout) {
+    const { iso, door, windows } = layout;
+    const { roomW, roomD, wallH } = iso;
 
     // Floating drop shadow under barn slab
     this._poly(ctx, iso, [[0, 0, -34], [roomW, 0, -34], [roomW, roomD, -34], [0, roomD, -34]], 'rgba(8, 5, 12, 0.45)', null, 0);
@@ -747,8 +747,27 @@ export class StablesScene extends BaseIsoScene {
       ctx.lineTo(p.sx + Math.cos(ang) * len * 0.5, p.sy + Math.sin(ang) * len * 0.3);
       ctx.stroke();
     }
+    ctx.restore();
+
+    // Breakable Barn Window on Back-Left wall (static sky/moon/shards/frame)
+    for (const win of windows || this.windows) {
+      this._drawBarnWindowStatic(ctx, iso, win);
+    }
+
+    // Swinging Barn Gate frame & "STABLES" sign on Back-Right wall
+    this._drawBarnGateFrame(ctx, iso, door);
+
+    // Festive Christmas Wreath & Garland
+    this._drawWallWreath(ctx, iso, 72, 2, 144);
+    this._drawWallGarland(ctx, iso, 'left', 398, 508, 176, { swags: 2, sag: 9 });
+  }
+
+  _renderDynamicShell(ctx, layout, time) {
+    const { iso, lantern, hayBays, windows } = layout;
 
     // Warm golden glow pooling on floor beneath oil lantern (and any burning hay bay!)
+    ctx.save();
+    this._clipFloorDiamond(ctx, iso);
     const lGlow = isoToScreen(iso, lantern.x + 14, lantern.y + 14, 0);
     const lRad = 155 * (0.94 + Math.sin(time * 11) * 0.05);
     const lg = ctx.createRadialGradient(lGlow.sx, lGlow.sy, 10, lGlow.sx, lGlow.sy, lRad);
@@ -756,7 +775,7 @@ export class StablesScene extends BaseIsoScene {
     lg.addColorStop(0.6, 'rgba(255, 130, 32, 0.12)');
     lg.addColorStop(1, 'rgba(255, 130, 32, 0)');
     ctx.fillStyle = lg;
-    ctx.fillRect(0, 0, worldW, worldH);
+    ctx.fillRect(lGlow.sx - lRad, lGlow.sy - lRad, lRad * 2, lRad * 2);
 
     for (const bay of hayBays) {
       if ((this.hayFire[bay.id] || 0) > 0) {
@@ -765,33 +784,16 @@ export class StablesScene extends BaseIsoScene {
         fg.addColorStop(0, 'rgba(255, 140, 24, 0.44)');
         fg.addColorStop(1, 'rgba(255, 100, 20, 0)');
         ctx.fillStyle = fg;
-        ctx.fillRect(0, 0, worldW, worldH);
+        ctx.fillRect(bg.sx - 175, bg.sy - 175, 350, 350);
       }
     }
     ctx.restore();
 
-    // Breakable Barn Window on Back-Left wall
     for (const win of windows || this.windows) {
-      this._drawBarnWindow(ctx, iso, win, time);
+      this._drawBarnWindowDynamic(ctx, iso, win, time);
     }
-
-    // Swinging Barn Gate frame & "STABLES" sign on Back-Right wall
-    this._drawBarnGateFrame(ctx, iso, door);
-
-    // Festive Christmas Wreath hanging on Back-Right wall near corner
-    this._drawWallWreath(ctx, iso, 72, 2, 144);
-
-    // More Christmas cheer: garland and one stocking per stable hand on the open stretch of the
-    // Back-Left wall, and a string of lights under the icicles over the trough.
-    this._drawWallGarland(ctx, iso, 'left', 398, 508, 176, { swags: 2, sag: 9 });
     this._drawWallStockings(ctx, iso, 'left', [446, 474, 502], 132, time, ['#d9382e', '#3c9a4c', '#f4c542']);
     this._drawWallLights(ctx, iso, 'right', 286, 512, 124, time, { segs: 3, sag: 24, seed: 3 });
-
-    const pat = this._ensurePaperPattern(ctx);
-    if (pat) {
-      ctx.fillStyle = pat;
-      ctx.fillRect(0, 0, worldW, worldH);
-    }
   }
 
   _drawWallWreath(ctx, iso, x, y, z) {
@@ -809,7 +811,7 @@ export class StablesScene extends BaseIsoScene {
     ctx.restore();
   }
 
-  _drawBarnWindow(ctx, iso, win, time) {
+  _drawBarnWindowStatic(ctx, iso, win) {
     const { a0, a1, z0, z1, broken } = win;
     const pt = (a, z) => isoToScreen(iso, 0, a, z);
     const wPt = (u, v) => pt(a0 + (a1 - a0) * u, z0 + (z1 - z0) * v);
@@ -833,13 +835,6 @@ export class StablesScene extends BaseIsoScene {
       ctx.beginPath(); ctx.arc(mp.sx, mp.sy, 10, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#192b52';
       ctx.beginPath(); ctx.arc(mp.sx + 4, mp.sy - 2, 8.8, 0, Math.PI * 2); ctx.fill();
-
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
-      for (let i = 0; i < 18; i++) {
-        const sf = this.snowflakes[i];
-        const sp = wPt((sf.u + Math.sin(time * 1.4 + sf.drift) * 0.04 + 1) % 1, 1 - sf.v);
-        ctx.beginPath(); ctx.arc(sp.sx, sp.sy, sf.r * 0.85, 0, Math.PI * 2); ctx.fill();
-      }
     } else {
       ctx.fillStyle = 'rgba(205, 240, 255, 0.72)'; ctx.strokeStyle = INK; ctx.lineWidth = 1.6;
       for (const tri of [
@@ -867,6 +862,37 @@ export class StablesScene extends BaseIsoScene {
     ctx.strokeStyle = INK; ctx.lineWidth = 2.6; ctx.stroke();
 
     this._isoBox(ctx, iso, 0, a0 - 6, z0 - 6, 10, a1 + 6, z0 + 2, { top: '#f4f9ff', left: '#824623', right: '#6e3a1c' }, 2.2);
+    ctx.restore();
+  }
+
+  _drawBarnWindowDynamic(ctx, iso, win, time) {
+    if (win.broken) return;
+    const { a0, a1, z0, z1 } = win;
+    const pt = (a, z) => isoToScreen(iso, 0, a, z);
+    const wPt = (u, v) => pt(a0 + (a1 - a0) * u, z0 + (z1 - z0) * v);
+    const p00 = pt(a0, z0), p10 = pt(a1, z0), p11 = pt(a1, z1), p01 = pt(a0, z1);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(p00.sx, p00.sy); ctx.lineTo(p10.sx, p10.sy); ctx.lineTo(p11.sx, p11.sy); ctx.lineTo(p01.sx, p01.sy);
+    ctx.closePath();
+    ctx.clip();
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+    ctx.beginPath();
+    for (let i = 0; i < 18; i++) {
+      const sf = this.snowflakes[i];
+      const sp = wPt((sf.u + Math.sin(time * 1.4 + sf.drift) * 0.04 + 1) % 1, 1 - sf.v);
+      const r = sf.r * 0.85;
+      ctx.moveTo(sp.sx + r, sp.sy);
+      ctx.arc(sp.sx, sp.sy, r, 0, Math.PI * 2);
+    }
+    ctx.fill();
+
+    const midA = (a0 + a1) * 0.5, midZ = (z0 + z1) * 0.5;
+    const v0 = pt(midA, z0), v1 = pt(midA, z1), hL = pt(a0, midZ), hR = pt(a1, midZ);
+    ctx.strokeStyle = '#633519'; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(v0.sx, v0.sy); ctx.lineTo(v1.sx, v1.sy); ctx.moveTo(hL.sx, hL.sy); ctx.lineTo(hR.sx, hR.sy); ctx.stroke();
     ctx.restore();
   }
 

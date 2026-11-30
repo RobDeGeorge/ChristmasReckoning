@@ -541,12 +541,12 @@ export class WorkshopScene extends BaseIsoScene {
 
   // ---- Layer 1: Isometric cutaway room shell ----
   renderRoomShell(ctx, layout, time, skipBackdrop = false) {
-    const { worldW, worldH, iso, fireplace, door, workbench, windows } = layout;
-    const { roomW, roomD, wallH } = iso;
+    this._renderCachedShell(ctx, layout, time, skipBackdrop, this._renderStaticShell, this._renderDynamicShell);
+  }
 
-    if (!skipBackdrop) {
-      this.renderBackdrop(ctx, layout, time);
-    }
+  _renderStaticShell(ctx, layout) {
+    const { iso, door, workbench, windows } = layout;
+    const { roomW, roomD, wallH } = iso;
 
     ctx.save();
     this._poly(ctx, iso, [
@@ -639,14 +639,7 @@ export class WorkshopScene extends BaseIsoScene {
     this._poly(ctx, iso, [[0, 0, 0], [roomW, 0, 0], [roomW, roomD, 0], [0, roomD, 0]], floorGrad, INK, 3);
 
     ctx.save();
-    ctx.beginPath();
-    for (const [fx, fy] of [[0, 0], [roomW, 0], [roomW, roomD], [0, roomD]]) {
-      const pt = isoToScreen(iso, fx, fy, 0);
-      if (fx === 0 && fy === 0) ctx.moveTo(pt.sx, pt.sy);
-      else ctx.lineTo(pt.sx, pt.sy);
-    }
-    ctx.closePath();
-    ctx.clip();
+    this._clipFloorDiamond(ctx, iso);
 
     ctx.strokeStyle = 'rgba(42, 23, 16, 0.34)';
     ctx.lineWidth = 2;
@@ -677,7 +670,20 @@ export class WorkshopScene extends BaseIsoScene {
     ctx.fillStyle = '#3c8c4a';
     ctx.beginPath(); ctx.ellipse(0, 0, rugRx * 0.60, rugRy * 0.60, 0, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
+    ctx.restore();
 
+    for (const win of windows || this.windows) {
+      this._drawIsoWindowStatic(ctx, iso, win);
+    }
+    this._drawIsoWallShelf(ctx, iso, workbench.x0 + 104, workbench.x1 + 2, 134);
+    this._drawIsoElfDoorFrame(ctx, iso, door);
+  }
+
+  _renderDynamicShell(ctx, layout, time) {
+    const { iso, fireplace, windows } = layout;
+
+    ctx.save();
+    this._clipFloorDiamond(ctx, iso);
     const fpGlow = isoToScreen(iso, fireplace.centerX + 40, fireplace.centerY, 0);
     const flicker = 0.92 + Math.sin(time * 13) * 0.05 + Math.cos(time * 21) * 0.03;
     const fRad = 210 * flicker;
@@ -686,24 +692,16 @@ export class WorkshopScene extends BaseIsoScene {
     fg.addColorStop(0.55, 'rgba(255, 118, 28, 0.14)');
     fg.addColorStop(1, 'rgba(255, 118, 28, 0)');
     ctx.fillStyle = fg;
-    ctx.fillRect(0, 0, worldW, worldH);
+    ctx.fillRect(fpGlow.sx - fRad, fpGlow.sy - fRad, fRad * 2, fRad * 2);
     ctx.restore();
 
     for (const win of windows || this.windows) {
-      this._drawIsoWindow(ctx, iso, win, time);
+      this._drawIsoWindowDynamic(ctx, iso, win, time);
     }
-    this._drawIsoWallShelf(ctx, iso, workbench.x0 + 104, workbench.x1 + 2, 134);
-    this._drawIsoElfDoorFrame(ctx, iso, door);
     this._drawIsoFairyLights(ctx, iso, time);
-
-    const pat = this._ensurePaperPattern(ctx);
-    if (pat) {
-      ctx.fillStyle = pat;
-      ctx.fillRect(0, 0, worldW, worldH);
-    }
   }
 
-  _drawIsoWindow(ctx, iso, win, time) {
+  _drawIsoWindowStatic(ctx, iso, win) {
     const { wall, a0, a1, z0, z1, hasMoon, broken } = win;
     const pt = (a, z) => (wall === 'left' ? isoToScreen(iso, 0, a, z) : isoToScreen(iso, a, 0, z));
     const wPt = (u, v) => pt(a0 + (a1 - a0) * u, z0 + (z1 - z0) * v);
@@ -732,13 +730,6 @@ export class WorkshopScene extends BaseIsoScene {
       ctx.fillStyle = sky;
       ctx.fill();
 
-      ctx.fillStyle = '#fff5b8';
-      for (const [su, sv] of [[0.22, 0.78], [0.74, 0.80], [0.50, 0.64], [0.80, 0.50], [0.26, 0.44]]) {
-        const sp = wPt(su, sv);
-        const r = Math.max(0.8, 1.3 + Math.sin(time * 3.2 + su * 9) * 0.7);
-        ctx.beginPath(); ctx.arc(sp.sx, sp.sy, r, 0, Math.PI * 2); ctx.fill();
-      }
-
       if (hasMoon) {
         const mp = wPt(0.32, 0.72);
         ctx.fillStyle = '#ffe98a';
@@ -756,13 +747,6 @@ export class WorkshopScene extends BaseIsoScene {
       ctx.closePath();
       ctx.fill();
 
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
-      for (let i = 0; i < 20; i++) {
-        const sf = this.snowflakes[i];
-        const sp = wPt((sf.u + Math.sin(time * 1.4 + sf.drift) * 0.04 + 1) % 1, 1 - sf.v);
-        ctx.beginPath(); ctx.arc(sp.sx, sp.sy, sf.r * 0.85, 0, Math.PI * 2); ctx.fill();
-      }
-
       const g1 = wPt(0.14, 0.88), g2 = wPt(0.34, 0.88), g3 = wPt(0.16, 0.56), g4 = wPt(0.06, 0.56);
       ctx.fillStyle = 'rgba(220, 245, 255, 0.14)';
       ctx.beginPath();
@@ -771,13 +755,6 @@ export class WorkshopScene extends BaseIsoScene {
       ctx.closePath();
       ctx.fill();
     } else {
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.82)';
-      for (let i = 0; i < 14; i++) {
-        const sf = this.snowflakes[i];
-        const sp = wPt((sf.u + time * 0.12 + Math.sin(time * 2.6 + sf.drift) * 0.07) % 1, 1 - sf.v);
-        ctx.beginPath(); ctx.arc(sp.sx, sp.sy, sf.r * 0.9, 0, Math.PI * 2); ctx.fill();
-      }
-
       const shardSets = [
         [[0.0, 0.96], [0.16, 0.98], [0.10, 0.78]],
         [[0.16, 0.98], [0.34, 0.98], [0.27, 0.86]],
@@ -848,6 +825,63 @@ export class WorkshopScene extends BaseIsoScene {
       this._isoBox(ctx, iso, 0, a0 - 6, z0 - 6, 10, a1 + 6, z0 + 2, { top: '#f4f9ff', left: '#9e5d32', right: '#854c27' }, 2.2);
     } else {
       this._isoBox(ctx, iso, a0 - 6, 0, z0 - 6, a1 + 6, 10, z0 + 2, { top: '#f4f9ff', left: '#9e5d32', right: '#854c27' }, 2.2);
+    }
+    ctx.restore();
+  }
+
+  _drawIsoWindowDynamic(ctx, iso, win, time) {
+    const { wall, a0, a1, z0, z1, broken } = win;
+    const pt = (a, z) => (wall === 'left' ? isoToScreen(iso, 0, a, z) : isoToScreen(iso, a, 0, z));
+    const wPt = (u, v) => pt(a0 + (a1 - a0) * u, z0 + (z1 - z0) * v);
+    const p00 = pt(a0, z0), p10 = pt(a1, z0), p11 = pt(a1, z1), p01 = pt(a0, z1);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(p00.sx, p00.sy); ctx.lineTo(p10.sx, p10.sy);
+    ctx.lineTo(p11.sx, p11.sy); ctx.lineTo(p01.sx, p01.sy);
+    ctx.closePath();
+    ctx.clip();
+
+    if (!broken) {
+      ctx.fillStyle = '#fff5b8';
+      for (const [su, sv] of [[0.22, 0.78], [0.74, 0.80], [0.50, 0.64], [0.80, 0.50], [0.26, 0.44]]) {
+        const sp = wPt(su, sv);
+        const r = Math.max(0.8, 1.3 + Math.sin(time * 3.2 + su * 9) * 0.7);
+        ctx.beginPath(); ctx.arc(sp.sx, sp.sy, r, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+      ctx.beginPath();
+      for (let i = 0; i < 20; i++) {
+        const sf = this.snowflakes[i];
+        const sp = wPt((sf.u + Math.sin(time * 1.4 + sf.drift) * 0.04 + 1) % 1, 1 - sf.v);
+        const r = sf.r * 0.85;
+        ctx.moveTo(sp.sx + r, sp.sy);
+        ctx.arc(sp.sx, sp.sy, r, 0, Math.PI * 2);
+      }
+      ctx.fill();
+
+      const midA = (a0 + a1) * 0.5;
+      const midZ = (z0 + z1) * 0.5;
+      const v0 = pt(midA, z0), v1 = pt(midA, z1);
+      const hL = pt(a0, midZ), hR = pt(a1, midZ);
+      ctx.strokeStyle = '#7c431f';
+      ctx.lineWidth = 5;
+      ctx.lineCap = 'butt';
+      ctx.beginPath();
+      ctx.moveTo(v0.sx, v0.sy); ctx.lineTo(v1.sx, v1.sy);
+      ctx.moveTo(hL.sx, hL.sy); ctx.lineTo(hR.sx, hR.sy);
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.82)';
+      ctx.beginPath();
+      for (let i = 0; i < 14; i++) {
+        const sf = this.snowflakes[i];
+        const sp = wPt((sf.u + time * 0.12 + Math.sin(time * 2.6 + sf.drift) * 0.07) % 1, 1 - sf.v);
+        const r = sf.r * 0.9;
+        ctx.moveTo(sp.sx + r, sp.sy);
+        ctx.arc(sp.sx, sp.sy, r, 0, Math.PI * 2);
+      }
+      ctx.fill();
     }
     ctx.restore();
   }

@@ -921,10 +921,12 @@ export class HangarScene extends BaseIsoScene {
 
   // ---- Layer 1: Isometric Cutaway Hangar Shell ----
   renderRoomShell(ctx, layout, time, skipBackdrop = false) {
-    const { worldW, worldH, iso, door, windows, sleigh, rail, launchConsole, deicer } = layout;
-    const { roomW, roomD, wallH } = iso;
+    this._renderCachedShell(ctx, layout, time, skipBackdrop, this._renderStaticShell, this._renderDynamicShell);
+  }
 
-    if (!skipBackdrop) this.renderBackdrop(ctx, layout, time);
+  _renderStaticShell(ctx, layout) {
+    const { iso, door, windows, sleigh, rail, launchConsole, deicer } = layout;
+    const { roomW, roomD, wallH } = iso;
 
     this._poly(ctx, iso, [[0, 0, -34], [roomW, 0, -34], [roomW, roomD, -34], [0, roomD, -34]], 'rgba(6, 6, 16, 0.45)', null, 0);
 
@@ -1035,20 +1037,6 @@ export class HangarScene extends BaseIsoScene {
       ctx.beginPath(); ctx.moveTo(a.sx, a.sy - 0.6); ctx.lineTo(b.sx, b.sy - 0.6); ctx.stroke();
     }
 
-    // Runway lights down both sides of the track: they chase toward the ramp before a launch
-    const live = this.sleighState === 'countdown' || this.sleighState === 'boost';
-    let n = 0;
-    for (let x = 60; x <= 500; x += 40, n++) {
-      for (const yy of [bedY0 - 8, bedY1 + 8]) {
-        const p = isoToScreen(iso, x, yy, 0);
-        const on = live ? (Math.floor(time * 14) - n) % 4 === 0 : Math.sin(time * 2 + n * 0.8) > -0.2;
-        ctx.fillStyle = on ? (live ? 'rgba(255, 120, 40, 0.35)' : 'rgba(255, 224, 102, 0.25)') : 'rgba(0, 0, 0, 0)';
-        ctx.beginPath(); ctx.ellipse(p.sx, p.sy, 11, 6, 0, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = on ? (live ? '#ff8c1a' : '#ffe066') : '#6b7480'; ctx.strokeStyle = INK; ctx.lineWidth = 1.5;
-        ctx.beginPath(); ctx.ellipse(p.sx, p.sy, 4.2, 2.6, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      }
-    }
-
     // Yellow keep-clear box round the launch console, and the de-icer's drain
     const c = launchConsole;
     ctx.save();
@@ -1065,35 +1053,9 @@ export class HangarScene extends BaseIsoScene {
     for (const k of [-0.5, 0, 0.5]) {
       ctx.beginPath(); ctx.moveTo(dg.sx - drx * 0.26, dg.sy + dry * 0.34 * k); ctx.lineTo(dg.sx + drx * 0.26, dg.sy + dry * 0.34 * k); ctx.stroke();
     }
-
-    // Warm glow pooling behind the booster: a flicker when parked, a blaze at launch
-    if (this.sleighOnRail || this.sleighState === 'flight') {
-      const hot = this.sleighState === 'boost' || this.sleighState === 'flight' ? 1 : (this.sleighState === 'countdown' ? 0.6 : 0.3);
-      const gx = clamp(this.sleighX + sleigh.nozzleA - 20, 0, roomW);
-      const pg = isoToScreen(iso, gx, sleigh.cy, 0);
-      const rad = (70 + hot * 110) * (0.93 + Math.sin(time * 11) * 0.05) * (this.pilotFlare > 0 ? 1.2 : 1);
-      const g = ctx.createRadialGradient(pg.sx, pg.sy, 6, pg.sx, pg.sy, rad);
-      g.addColorStop(0, `rgba(255, 170, 70, ${0.2 + hot * 0.3})`);
-      g.addColorStop(1, 'rgba(255, 140, 40, 0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, worldW, worldH);
-    }
     ctx.restore();
 
-    this._drawHangarWallDecor(ctx, iso, time);
-
-    for (const win of windows || this.windows) this._drawHangarWindow(ctx, iso, win, time);
-    this._drawHangarDoorFrame(ctx, iso, door);
-
-    const pat = this._ensurePaperPattern(ctx);
-    if (pat) {
-      ctx.fillStyle = pat;
-      ctx.fillRect(0, 0, worldW, worldH);
-    }
-  }
-
-  _drawHangarWallDecor(ctx, iso, time) {
-    // Departures board on the Back-Right wall, above the tool chest
+    // Static Departures board shell, wreath, garland, window frames & door frame
     this._poly(ctx, iso, [[172, 1, 96], [276, 1, 96], [276, 1, 146], [172, 1, 146]], '#1d2430', INK, 2.4);
     this._poly(ctx, iso, [[172, 1, 134], [276, 1, 134], [276, 1, 146], [172, 1, 146]], '#b3302b', INK, 1.6);
     {
@@ -1105,19 +1067,71 @@ export class HangarScene extends BaseIsoScene {
       ctx.fillText('DEPARTURES', 0, -19);
       ctx.fillStyle = '#ffd84a'; ctx.font = '700 13px Fredoka, sans-serif';
       ctx.fillText('SLEIGH 1 · DEC 24', 0, -2);
-      ctx.fillStyle = Math.floor(time * 1.6) % 2 === 0 ? '#7dff9a' : '#3fae5a'; ctx.font = '700 12px Fredoka, sans-serif';
+      ctx.restore();
+    }
+    this._drawFestiveWreath(ctx, iso, 'right', 120, 118, 17);
+    this._drawWallGarland(ctx, iso, 'right', 404, 508, 168, { swags: 2, sag: 9 });
+
+    for (const win of windows || this.windows) this._drawHangarWindowStatic(ctx, iso, win);
+    this._drawHangarDoorFrame(ctx, iso, door);
+  }
+
+  _renderDynamicShell(ctx, layout, time) {
+    const { iso, windows, sleigh } = layout;
+    const { roomW } = iso;
+
+    ctx.save();
+    this._clipFloorDiamond(ctx, iso);
+
+    // Runway lights down both sides of the track: they chase toward the ramp before a launch
+    const bedY0 = sleigh.y0 - 6, bedY1 = sleigh.y1 + 6;
+    const live = this.sleighState === 'countdown' || this.sleighState === 'boost';
+    let n = 0;
+    for (let x = 60; x <= 500; x += 40, n++) {
+      for (const yy of [bedY0 - 8, bedY1 + 8]) {
+        const p = isoToScreen(iso, x, yy, 0);
+        const on = live ? (Math.floor(time * 14) - n) % 4 === 0 : Math.sin(time * 2 + n * 0.8) > -0.2;
+        if (on) {
+          ctx.fillStyle = live ? 'rgba(255, 120, 40, 0.35)' : 'rgba(255, 224, 102, 0.25)';
+          ctx.beginPath(); ctx.ellipse(p.sx, p.sy, 11, 6, 0, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.fillStyle = on ? (live ? '#ff8c1a' : '#ffe066') : '#6b7480'; ctx.strokeStyle = INK; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.ellipse(p.sx, p.sy, 4.2, 2.6, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      }
+    }
+
+    // Warm glow pooling behind the booster (bounded to its radius!)
+    if (this.sleighOnRail || this.sleighState === 'flight') {
+      const hot = this.sleighState === 'boost' || this.sleighState === 'flight' ? 1 : (this.sleighState === 'countdown' ? 0.6 : 0.3);
+      const gx = clamp(this.sleighX + sleigh.nozzleA - 20, 0, roomW);
+      const pg = isoToScreen(iso, gx, sleigh.cy, 0);
+      const rad = (70 + hot * 110) * (0.93 + Math.sin(time * 11) * 0.05) * (this.pilotFlare > 0 ? 1.2 : 1);
+      const g = ctx.createRadialGradient(pg.sx, pg.sy, 6, pg.sx, pg.sy, rad);
+      g.addColorStop(0, `rgba(255, 170, 70, ${0.2 + hot * 0.3})`);
+      g.addColorStop(1, 'rgba(255, 140, 40, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(pg.sx - rad, pg.sy - rad, rad * 2, rad * 2);
+    }
+    ctx.restore();
+
+    // Blinking "ON TIME" status on Departures board
+    {
+      const o = isoToScreen(iso, 224, 1.5, 121);
+      ctx.save();
+      ctx.transform(iso.isoX, iso.isoY, 0, 1, o.sx, o.sy);
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = Math.floor(time * 1.6) % 2 === 0 ? '#7dff9a' : '#3fae5a';
+      ctx.font = '700 12px Fredoka, sans-serif';
       ctx.fillText('ON TIME', 0, 14);
       ctx.restore();
     }
 
-    // Christmas trimmings, kept clear of the countdown sign over the back corner
-    this._drawFestiveWreath(ctx, iso, 'right', 120, 118, 17);
-    this._drawWallGarland(ctx, iso, 'right', 404, 508, 168, { swags: 2, sag: 9 });
+    for (const win of windows || this.windows) this._drawHangarWindowDynamic(ctx, iso, win, time);
     this._drawWallStockings(ctx, iso, 'right', [424, 452, 480], 124, time, ['#d9382e', '#3c9a4c', '#f4c542']);
     this._drawWallLights(ctx, iso, 'left', 150, 372, 204, time, { segs: 3, sag: 18, seed: 2 });
   }
 
-  _drawHangarWindow(ctx, iso, win, time) {
+  _drawHangarWindowStatic(ctx, iso, win) {
     const { a0, a1, z0, z1, broken } = win;
     const pt = (a, z) => isoToScreen(iso, 0, a, z);
     const wPt = (u, v) => pt(a0 + (a1 - a0) * u, z0 + (z1 - z0) * v);
@@ -1140,12 +1154,6 @@ export class HangarScene extends BaseIsoScene {
       ctx.beginPath(); ctx.arc(mp.sx, mp.sy, 10, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#17274d';
       ctx.beginPath(); ctx.arc(mp.sx + 4, mp.sy - 2, 8.8, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
-      for (let i = 0; i < 18; i++) {
-        const sf = this.snowflakes[i];
-        const sp = wPt((sf.u + Math.sin(time * 1.4 + sf.drift) * 0.04 + 1) % 1, 1 - sf.v);
-        ctx.beginPath(); ctx.arc(sp.sx, sp.sy, sf.r * 0.85, 0, Math.PI * 2); ctx.fill();
-      }
     } else {
       ctx.fillStyle = 'rgba(205, 240, 255, 0.72)'; ctx.strokeStyle = INK; ctx.lineWidth = 1.6;
       for (const tri of [
@@ -1178,6 +1186,42 @@ export class HangarScene extends BaseIsoScene {
     ctx.strokeStyle = INK; ctx.lineWidth = 2.6; ctx.stroke();
 
     this._isoBox(ctx, iso, 0, a0 - 6, z0 - 6, 9, a1 + 6, z0 + 2, { top: '#eef2f6', left: '#8d99a8', right: '#75818f' }, 2.2);
+    ctx.restore();
+  }
+
+  _drawHangarWindowDynamic(ctx, iso, win, time) {
+    if (win.broken) return;
+    const { a0, a1, z0, z1 } = win;
+    const pt = (a, z) => isoToScreen(iso, 0, a, z);
+    const wPt = (u, v) => pt(a0 + (a1 - a0) * u, z0 + (z1 - z0) * v);
+    const p00 = pt(a0, z0), p10 = pt(a1, z0), p11 = pt(a1, z1), p01 = pt(a0, z1);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(p00.sx, p00.sy); ctx.lineTo(p10.sx, p10.sy); ctx.lineTo(p11.sx, p11.sy); ctx.lineTo(p01.sx, p01.sy);
+    ctx.closePath();
+    ctx.clip();
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+    ctx.beginPath();
+    for (let i = 0; i < 18; i++) {
+      const sf = this.snowflakes[i];
+      const sp = wPt((sf.u + Math.sin(time * 1.4 + sf.drift) * 0.04 + 1) % 1, 1 - sf.v);
+      const r = sf.r * 0.85;
+      ctx.moveTo(sp.sx + r, sp.sy);
+      ctx.arc(sp.sx, sp.sy, r, 0, Math.PI * 2);
+    }
+    ctx.fill();
+
+    ctx.strokeStyle = '#c9d2dc'; ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (const u of [1 / 3, 2 / 3]) {
+      const v0 = wPt(u, 0), v1 = wPt(u, 1);
+      ctx.moveTo(v0.sx, v0.sy); ctx.lineTo(v1.sx, v1.sy);
+    }
+    const hL = wPt(0, 0.5), hR = wPt(1, 0.5);
+    ctx.moveTo(hL.sx, hL.sy); ctx.lineTo(hR.sx, hR.sy);
+    ctx.stroke();
     ctx.restore();
   }
 

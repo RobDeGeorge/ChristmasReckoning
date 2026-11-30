@@ -27,7 +27,7 @@ const BASE_H = 720;
 const PORTRAIT_W = 560;
 
 const canvas = document.getElementById('workshop');
-const ctx = canvas.getContext('2d');
+const ctx = canvas.getContext('2d', { alpha: false });
 const hintEl = document.getElementById('hint');
 const btnScene = document.getElementById('btn-scene');
 const btnMusic = document.getElementById('btn-music');
@@ -74,6 +74,7 @@ const sharedSignSurface = {
   h: sharedSign.h,
   messes: [],
   nextMessId: 1,
+  hasSplats: false,
 };
 // Sign-cleaning penguins currently perched behind/on the shared countdown sign (carried across scenes until grabbed/shaken off!)
 const sharedSignPenguins = [];
@@ -129,6 +130,8 @@ function getOrCreateSceneState(sceneId) {
     layout: null,
     threat: 0,
     spawnTimer: 0,
+    bgDt: 0,
+    bgSteps: 0,
     initialized: false,
   };
   sceneStates.set(spec.id, st);
@@ -393,26 +396,29 @@ function collideActors() {
   const { layout, fx, actors, scares } = simState;
   const { iso } = layout;
 
-  for (const A of actors) {
+  for (let ai = 0; ai < actors.length; ai++) {
+    const A = actors[ai];
     if (A.state !== 'rag') continue;
     const h = A.p[2];
     const vx = (h.x - h.px) / SUB;
     const vy = (h.y - h.py) / SUB;
     const vz = (h.z - h.pz) / SUB;
-    const sp = Math.hypot(vx, vy, vz);
+    const sp2 = vx * vx + vy * vy + vz * vz;
 
     // Phase 1: Fast flying/thrown actors bowl over standing actors in 3D!
-    if (sp > 460) {
-      for (const B of actors) {
+    if (sp2 > 460 * 460) {
+      const sp = Math.sqrt(sp2);
+      for (let bi = 0; bi < actors.length; bi++) {
+        const B = actors[bi];
         if (B === A || B.state === 'rag') continue;
         const mx = (B.p[1].x + B.p[2].x) * 0.5;
         const my = (B.p[1].y + B.p[2].y) * 0.5;
         const mz = (B.p[1].z + B.p[2].z) * 0.5;
         const reach = B.getBowlingReach();
-        if (
-          Math.hypot(h.x - mx, h.y - my, h.z - mz) > reach &&
-          Math.hypot(A.p[0].x - mx, A.p[0].y - my, A.p[0].z - mz) > reach
-        ) {
+        const reach2 = reach * reach;
+        const dx1 = h.x - mx, dy1 = h.y - my, dz1 = h.z - mz;
+        const dx2 = A.p[0].x - mx, dy2 = A.p[0].y - my, dz2 = A.p[0].z - mz;
+        if (dx1 * dx1 + dy1 * dy1 + dz1 * dz1 > reach2 && dx2 * dx2 + dy2 * dy2 + dz2 * dz2 > reach2) {
           continue;
         }
         const massRatio = clamp(A.mass / B.mass, 0.55, 2.2);
@@ -439,12 +445,13 @@ function collideActors() {
 
     // Phase 2: 3D ragdoll-vs-ragdoll mass-weighted sphere separation & high-speed collisions
     const aCore = A.coreIndices;
-    for (const B of actors) {
-      if (B.id <= A.id || B.state !== 'rag') continue;
+    for (let bi = ai + 1; bi < actors.length; bi++) {
+      const B = actors[bi];
+      if (B.state !== 'rag') continue;
       const bCore = B.coreIndices;
       for (const i of aCore) {
+        const a = A.p[i];
         for (const j of bCore) {
-          const a = A.p[i];
           const b = B.p[j];
           const dx = b.x - a.x;
           const dy = b.y - a.y;
@@ -1045,7 +1052,7 @@ function substep(st, env, isActive) {
 
   const { fx, actors } = st;
 
-  if (isActive) {
+  if (isActive && grabs.size > 0) {
     for (const gr of grabs.values()) {
       const pt = gr.e.p[gr.i];
       if (pt.impaledOn) {
@@ -1066,13 +1073,16 @@ function substep(st, env, isActive) {
     }
   }
 
-  for (const e of actors) {
+  let anyRag = false;
+  for (let i = 0; i < actors.length; i++) {
+    const e = actors[i];
     if (e.state === 'rag') {
+      anyRag = true;
       e.stepRag(SUB, env, fx, sfx, handleActorDeath);
     }
   }
 
-  collideActors();
+  if (anyRag) collideActors();
   if (isActive) collideSignWithActors();
 }
 
@@ -1093,7 +1103,15 @@ function simulateScene(st, dt, t, steps) {
   }
 
   const env = getEnv(st, isActive);
-  for (let i = 0; i < steps; i++) substep(st, env, isActive);
+  let needSubsteps = isActive;
+  if (!needSubsteps && !layout.counterOnly) {
+    for (let i = 0; i < st.actors.length; i++) {
+      if (st.actors[i].state === 'rag') { needSubsteps = true; break; }
+    }
+  }
+  if (needSubsteps) {
+    for (let i = 0; i < steps; i++) substep(st, env, isActive);
+  }
 
   scene.update(dt, {
     counterOnly: layout.counterOnly,
@@ -1150,7 +1168,7 @@ function render(time, st = activeState, c = ctx, scale = dpr * viewScale, ox = 0
 
   if (layout.counterOnly) {
     scene.renderBackdrop(c, layout, time);
-    scene.renderCountdownSign(c, sign, layout.ceilingY, fx.signCanvas, time);
+    scene.renderCountdownSign(c, sign, layout.ceilingY, fx.signSurface.hasSplats ? fx.signCanvas : null, time);
     c.restore();
     return;
   }
@@ -1165,22 +1183,30 @@ function render(time, st = activeState, c = ctx, scale = dpr * viewScale, ox = 0
   scene.renderBackdrop(c, layout, time);
 
   // 0b. Behind-room void actors & behind-room particles
-  const behindActors = actors
-    .filter((e) => !e.inChimney && !e.inOven && !e.inCannon && e.isBehindRoom(layout.iso))
-    .sort((a, b) => a.isoDepth - b.isoDepth);
-  for (const e of behindActors) {
-    e.render(c, layout.iso, time);
+  let behindActors = null;
+  for (let i = 0; i < actors.length; i++) {
+    const e = actors[i];
+    if (!e.inChimney && !e.inOven && !e.inCannon && e.isBehindRoom(layout.iso)) {
+      if (!behindActors) behindActors = [];
+      behindActors.push(e);
+    }
+  }
+  if (behindActors) {
+    if (behindActors.length > 1) behindActors.sort((a, b) => a.isoDepth - b.isoDepth);
+    for (let i = 0; i < behindActors.length; i++) {
+      behindActors[i].render(c, layout.iso, time);
+    }
   }
   fx.renderParticles(c, layout.iso, 'behind');
 
-  // 1. Isometric room shell
+  // 1. Isometric room shell (cached static walls/floor/decor + lightweight dynamic overlays)
   scene.renderRoomShell(c, layout, time, true);
 
   // 2. Persistent cartoon blood splatters, puddles, drag smears & scorch marks
   fx.renderRoomSplatters(c, layout.iso, layout.windows);
 
   // 2b. Swinging door / barn gate leaf with sticky 3D-projected blood splatters
-  scene.renderDoorLeaf(c, layout, fx.doorCanvas);
+  scene.renderDoorLeaf(c, layout, fx.hasDoorSplats ? fx.doorCanvas : null);
 
   // 3. Exact 3D AABB topological painter's sort for furniture/hazards + foreground actors
   const drawList = scene.getDepthRenderables(layout, time);
@@ -1213,7 +1239,7 @@ function render(time, st = activeState, c = ctx, scale = dpr * viewScale, ox = 0
       if (p.behindSign) p.render(c, layout.iso, time);
     }
   }
-  scene.renderCountdownSign(c, sign, layout.ceilingY, fx.signCanvas, time);
+  scene.renderCountdownSign(c, sign, layout.ceilingY, fx.signSurface.hasSplats ? fx.signCanvas : null, time);
   if (drawSignPenguins) {
     for (const p of sharedSignPenguins) {
       if (!p.behindSign) p.render(c, layout.iso, time);
@@ -1232,24 +1258,29 @@ function render(time, st = activeState, c = ctx, scale = dpr * viewScale, ox = 0
 
 // ---- Off-screen warm-up ----
 // A scene that has never been drawn pays one-off costs on its first frame (JIT of its draw code,
-// texture patterns, glyphs). Draw the hidden scenes into a small scratch canvas for a few frames
-// after boot / resize so the first real frame after a switch is as cheap as any other.
-const WARM_FRAMES = 12;
-const WARM_EVERY = 6;
+// texture patterns, glyphs). Draw ONE hidden scene at a time into a small scratch canvas after
+// boot / resize so warm-up never causes a multi-scene frame spike.
+const WARM_FRAMES = 8;
+const WARM_EVERY = 8;
 let warmFramesLeft = WARM_FRAMES;
 let warmTick = 0;
+let warmSceneIdx = 0;
 const warmCanvas = document.createElement('canvas');
 warmCanvas.width = 320;
 warmCanvas.height = 180;
-const warmCtx = warmCanvas.getContext('2d');
+const warmCtx = warmCanvas.getContext('2d', { alpha: false });
 
 function warmHiddenScenes(t) {
   if (warmFramesLeft <= 0 || (++warmTick % WARM_EVERY) !== 0) return;
-  warmFramesLeft--;
-  const scale = Math.min(warmCanvas.width / worldW, warmCanvas.height / worldH);
+  const hidden = [];
   for (const st of sceneStates.values()) {
-    if (st !== activeState) render(t, st, warmCtx, scale);
+    if (st !== activeState) hidden.push(st);
   }
+  if (hidden.length === 0) { warmFramesLeft = 0; return; }
+  warmFramesLeft--;
+  const target = hidden[warmSceneIdx++ % hidden.length];
+  const scale = Math.min(warmCanvas.width / worldW, warmCanvas.height / worldH);
+  render(t, target, warmCtx, scale);
 }
 
 // ---- Scene picker ----
@@ -1377,6 +1408,8 @@ function updateSignPenguins(dt, t) {
   }
 }
 
+let frameParity = 0;
+
 function frame(ms) {
   const t = ms * 0.001;
   const dt = Math.min(0.05, Math.max(0, (ms - lastMs) * 0.001));
@@ -1391,8 +1424,25 @@ function frame(ms) {
 
   pointerState.speed *= Math.pow(0.015, dt);
 
-  // Every scene keeps living, on screen or not
-  for (const st of sceneStates.values()) simulateScene(st, dt, t, steps);
+  // Active scene simulates every frame; off-screen scenes stay alive at staggered half-rate
+  // so 5 concurrent rooms never double/triple frame simulation overhead.
+  const parity = (frameParity++) & 1;
+  let bgIdx = 0;
+  for (const st of sceneStates.values()) {
+    if (st === activeState) {
+      simulateScene(st, dt, t, steps);
+    } else {
+      st.bgDt += dt;
+      st.bgSteps += steps;
+      if ((bgIdx++ & 1) === parity) {
+        const bdt = Math.min(0.05, st.bgDt);
+        const bsteps = Math.min(6, st.bgSteps);
+        st.bgDt = 0;
+        st.bgSteps = 0;
+        simulateScene(st, bdt, t, bsteps);
+      }
+    }
+  }
   simState = activeState;
   sfx = audio;
 

@@ -52,8 +52,11 @@ export class SceneCarousel {
     this.pos = 0;         // where the ring stands, in items: item i is at the front at pos === i
     this.settle = null;   // { from, to, t }
     this.heroId = null;   // the card that zooms to / from full screen
-    this.cache = new Map(); // id -> { canvas, ctx, fresh }
+    this.cache = new Map(); // id -> { canvas, ctx, fresh, hasPixels }
     this.cacheTurn = 0;
+    this.refreshTick = 0;
+    this.backdropCache = null;
+    this.backdropKey = '';
     this.cards = [];      // last drawn layout, for hit testing
     this.geom = null;
     this.drag = null;
@@ -283,13 +286,14 @@ export class SceneCarousel {
     let entry = this.cache.get(id);
     if (!entry) {
       const canvas = document.createElement('canvas');
-      entry = { canvas, ctx: canvas.getContext('2d'), fresh: false };
+      entry = { canvas, ctx: canvas.getContext('2d', { alpha: false }), fresh: false, hasPixels: false };
       this.cache.set(id, entry);
     }
     if (entry.canvas.width !== pw || entry.canvas.height !== ph) {
       entry.canvas.width = pw;
       entry.canvas.height = ph;
       entry.fresh = false;
+      entry.hasPixels = false;
     }
     return entry;
   }
@@ -297,26 +301,45 @@ export class SceneCarousel {
   refreshCache(entry, id, time) {
     this.drawScene(entry.ctx, id, time, 0, 0, entry.canvas.width);
     entry.fresh = true;
+    entry.hasPixels = true;
   }
 
-  drawBackdrop(c, g, time) {
+  drawBackdrop(c, g, time, dpr = 1) {
     const { W, H } = g;
-    const sky = c.createLinearGradient(0, 0, 0, H);
-    sky.addColorStop(0, '#171226');
-    sky.addColorStop(0.6, '#261a2e');
-    sky.addColorStop(1, '#3a1f16');
-    c.fillStyle = sky;
-    c.fillRect(0, 0, W, H);
+    const pw = Math.max(1, Math.round(W * dpr));
+    const ph = Math.max(1, Math.round(H * dpr));
+    const key = `${pw}x${ph}|${Math.round(g.cy)}|${Math.round(g.ringY)}|${Math.round(g.fw)}`;
+    if (!this.backdropCache || this.backdropKey !== key) {
+      if (!this.backdropCache) {
+        this.backdropCache = document.createElement('canvas');
+      }
+      if (this.backdropCache.width !== pw || this.backdropCache.height !== ph) {
+        this.backdropCache.width = pw;
+        this.backdropCache.height = ph;
+      }
+      const bctx = this.backdropCache.getContext('2d', { alpha: false });
+      bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const sky = bctx.createLinearGradient(0, 0, 0, H);
+      sky.addColorStop(0, '#171226');
+      sky.addColorStop(0.6, '#261a2e');
+      sky.addColorStop(1, '#3a1f16');
+      bctx.fillStyle = sky;
+      bctx.fillRect(0, 0, W + 2, H + 2);
 
-    // A soft pool of light under the front card
-    const px = g.cx;
-    const py = g.cy + g.ringY;
-    const pr = Math.max(g.fw, g.fh) * 0.95;
-    const pool = c.createRadialGradient(px, py, 0, px, py, pr);
-    pool.addColorStop(0, 'rgba(255, 226, 153, 0.16)');
-    pool.addColorStop(1, 'rgba(255, 226, 153, 0)');
-    c.fillStyle = pool;
-    c.fillRect(px - pr, py - pr, pr * 2, pr * 2);
+      const px = g.cx;
+      const py = g.cy + g.ringY;
+      const pr = Math.max(g.fw, g.fh) * 0.95;
+      const pool = bctx.createRadialGradient(px, py, 0, px, py, pr);
+      pool.addColorStop(0, 'rgba(255, 226, 153, 0.16)');
+      pool.addColorStop(1, 'rgba(255, 226, 153, 0)');
+      bctx.fillStyle = pool;
+      bctx.fillRect(px - pr, py - pr, pr * 2, pr * 2);
+      this.backdropKey = key;
+    }
+    c.save();
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.drawImage(this.backdropCache, 0, 0);
+    c.restore();
 
     // Slow snowfall
     c.fillStyle = '#fff5e1';
@@ -417,7 +440,7 @@ export class SceneCarousel {
     }
 
     // Live views: the front card (and the zooming one) are drawn straight onto the page every
-    // frame; the rest come from small caches, all redrawn on opening and then one per frame.
+    // frame; the rest come from small caches, staggered so opening never stalls for 5 renders at once.
     const pw = Math.max(2, Math.round(g.fw * CACHE_SHARE * dpr));
     const ph = Math.max(2, Math.round(g.fh * CACHE_SHARE * dpr));
     const isLive = (card) => card.index === focus || (zooming && card.id === this.heroId);
@@ -425,19 +448,21 @@ export class SceneCarousel {
     let refreshed = false;
     for (const card of cached) {
       const entry = this.getCache(card.id, pw, ph);
-      if (!entry.fresh) {
+      if (!entry.hasPixels) {
         this.refreshCache(entry, card.id, time);
         refreshed = true;
+        if (!this.reducedMotion) break;
       }
     }
-    if (!refreshed && cached.length > 0) {
-      const card = cached[this.cacheTurn++ % cached.length];
+    if (!refreshed && !zooming && cached.length > 0 && (++this.refreshTick % 3) === 0) {
+      const stale = cached.find((card) => !this.cache.get(card.id).fresh);
+      const card = stale || cached[this.cacheTurn++ % cached.length];
       this.refreshCache(this.cache.get(card.id), card.id, time);
     }
 
     c.save();
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
-    this.drawBackdrop(c, g, time);
+    this.drawBackdrop(c, g, time, dpr);
 
     if (g.top > 34) {
       c.globalAlpha = 0.75 * o;
@@ -475,8 +500,13 @@ export class SceneCarousel {
         this.drawScene(c, card.id, time, x * dpr, y * dpr, w * dpr);
         c.setTransform(dpr, 0, 0, dpr, 0, 0);
       } else {
-        c.imageSmoothingQuality = 'high';
-        c.drawImage(this.cache.get(card.id).canvas, x, y, w, h);
+        const entry = this.cache.get(card.id);
+        if (entry && entry.hasPixels) {
+          c.drawImage(entry.canvas, x, y, w, h);
+        } else {
+          c.fillStyle = '#261a2e';
+          c.fillRect(x, y, w, h);
+        }
       }
       // Cards further round sit in the dark
       const dim = 0.5 * (1 - card.nearFront) * (hero ? k : 1);

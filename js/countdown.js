@@ -16,18 +16,28 @@ function parseNowOverride() {
 
 const timeOffsetMs = parseNowOverride();
 
+let cachedSecond = -1;
+let cachedCountdown = null;
+
 export function getNow() {
   return timeOffsetMs === null ? new Date() : new Date(Date.now() + timeOffsetMs);
 }
 
 export function getChristmasCountdown() {
-  const now = getNow();
+  const nowMs = timeOffsetMs === null ? Date.now() : Date.now() + timeOffsetMs;
+  const curSec = Math.floor(nowMs / 1000);
+  if (curSec === cachedSecond && cachedCountdown) {
+    return cachedCountdown;
+  }
+
+  const now = new Date(nowMs);
   const year = now.getFullYear();
   const month = now.getMonth(); // 0-indexed, Dec is 11
   const day = now.getDate();
 
   if (month === 11 && day === 25) {
-    return {
+    cachedSecond = curSec;
+    cachedCountdown = {
       isChristmas: true,
       year,
       days: 0,
@@ -36,6 +46,7 @@ export function getChristmasCountdown() {
       seconds: 0,
       totalMs: 0,
     };
+    return cachedCountdown;
   }
 
   let targetYear = year;
@@ -44,7 +55,7 @@ export function getChristmasCountdown() {
   }
 
   const target = new Date(targetYear, 11, 25, 0, 0, 0, 0);
-  const diff = Math.max(0, target.getTime() - now.getTime());
+  const diff = Math.max(0, target.getTime() - nowMs);
   const totalSeconds = Math.floor(diff / 1000);
 
   const days = Math.floor(totalSeconds / 86400);
@@ -52,7 +63,8 @@ export function getChristmasCountdown() {
   const minutes = Math.floor((totalSeconds % 3600) / 60);
   const seconds = totalSeconds % 60;
 
-  return {
+  cachedSecond = curSec;
+  cachedCountdown = {
     isChristmas: false,
     year: targetYear,
     days,
@@ -61,6 +73,7 @@ export function getChristmasCountdown() {
     seconds,
     totalMs: diff,
   };
+  return cachedCountdown;
 }
 
 export function pad2(n) {

@@ -595,12 +595,12 @@ export class BakeryScene extends BaseIsoScene {
 
   // ---- Layer 1: Isometric Cutaway Bakery Shell ----
   renderRoomShell(ctx, layout, time, skipBackdrop = false) {
-    const { worldW, worldH, iso, oven, door, windows } = layout;
-    const { roomW, roomD, wallH } = iso;
+    this._renderCachedShell(ctx, layout, time, skipBackdrop, this._renderStaticShell, this._renderDynamicShell);
+  }
 
-    if (!skipBackdrop) {
-      this.renderBackdrop(ctx, layout, time);
-    }
+  _renderStaticShell(ctx, layout) {
+    const { iso, door, windows } = layout;
+    const { roomW, roomD, wallH } = iso;
 
     // Floating drop shadow under bakery slab
     this._poly(ctx, iso, [[0, 0, -34], [roomW, 0, -34], [roomW, roomD, -34], [0, roomD, -34]], 'rgba(10, 5, 14, 0.45)', null, 0);
@@ -698,8 +698,28 @@ export class BakeryScene extends BaseIsoScene {
     this._poly(ctx, iso, [
       [156, 156, 0], [364, 156, 0], [364, 364, 0], [156, 364, 0],
     ], null, 'rgba(217, 72, 59, 0.28)', 3.2);
+    ctx.restore();
+
+    // Wall Chalkboard Menu, Bunting, Spice Shelf & static Christmas trimmings
+    this._drawWallBakeryDecor(ctx, iso);
+    this._drawWallGarland(ctx, iso, 'right', 240, 346, 173, { swags: 2, sag: 5, bowSize: 0.7 });
+    this._drawFestiveWreath(ctx, iso, 'left', 490, 136, 19);
+
+    // Breakable Frosted Bakery Window on UPPER Back-Left wall (static sky/frame/awning)
+    for (const win of windows || this.windows) {
+      this._drawBakeryWindowStatic(ctx, iso, win);
+    }
+
+    // Arched Pantry Door Frame & "BAKERY" sign on FAR-RIGHT of Back-Right wall
+    this._drawPantryDoorFrame(ctx, iso, door);
+  }
+
+  _renderDynamicShell(ctx, layout, time) {
+    const { iso, oven, windows } = layout;
 
     // Warm orange bakery glow pooling on tiles in front of the Back-Right Brick Oven!
+    ctx.save();
+    this._clipFloorDiamond(ctx, iso);
     const ovGlow = isoToScreen(iso, oven.mouthX, oven.mouthY + 28, 0);
     const boost = this.ovenGlow > 0 ? 1.25 : 1.0;
     const rad = 148 * boost * (0.95 + Math.sin(time * 9.5) * 0.05);
@@ -708,26 +728,14 @@ export class BakeryScene extends BaseIsoScene {
     og.addColorStop(0.6, 'rgba(255, 130, 40, 0.10)');
     og.addColorStop(1, 'rgba(255, 130, 40, 0)');
     ctx.fillStyle = og;
-    ctx.fillRect(0, 0, worldW, worldH);
+    ctx.fillRect(ovGlow.sx - rad, ovGlow.sy - rad, rad * 2, rad * 2);
     ctx.restore();
 
-    // Wall Chalkboard Menu, Bunting & Copper Pan Rack on Back-Right & Back-Left walls
-    this._drawWallBakeryDecor(ctx, iso);
-    this._drawBakeryChristmasDecor(ctx, iso, time);
-
-    // Breakable Frosted Bakery Window on UPPER Back-Left wall (with scalloped awning!)
     for (const win of windows || this.windows) {
-      this._drawBakeryWindow(ctx, iso, win, time);
+      this._drawBakeryWindowDynamic(ctx, iso, win, time);
     }
-
-    // Arched Pantry Door Frame & "BAKERY" sign on FAR-RIGHT of Back-Right wall
-    this._drawPantryDoorFrame(ctx, iso, door);
-
-    const pat = this._ensurePaperPattern(ctx);
-    if (pat) {
-      ctx.fillStyle = pat;
-      ctx.fillRect(0, 0, worldW, worldH);
-    }
+    this._drawWallLights(ctx, iso, 'right', 228, 514, 205, time, { segs: 3, sag: 26, seed: 7 });
+    this._drawWallStockings(ctx, iso, 'left', [324, 358, 392], 127, time, ['#d9382e', '#3c9a4c', '#ff7096']);
   }
 
   _drawWallBakeryDecor(ctx, iso) {
@@ -796,7 +804,7 @@ export class BakeryScene extends BaseIsoScene {
     this._drawWallStockings(ctx, iso, 'left', [324, 358, 392], 127, time, ['#d9382e', '#3c9a4c', '#ff7096']);
   }
 
-  _drawBakeryWindow(ctx, iso, win, time) {
+  _drawBakeryWindowStatic(ctx, iso, win) {
     const { a0, a1, z0, z1, broken } = win;
     const pt = (a, z) => isoToScreen(iso, 0, a, z);
     const wPt = (u, v) => pt(a0 + (a1 - a0) * u, z0 + (z1 - z0) * v);
@@ -820,13 +828,6 @@ export class BakeryScene extends BaseIsoScene {
       ctx.beginPath(); ctx.arc(mp.sx, mp.sy, 10, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#1b2c54';
       ctx.beginPath(); ctx.arc(mp.sx + 4, mp.sy - 2, 8.8, 0, Math.PI * 2); ctx.fill();
-
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
-      for (let i = 0; i < 18; i++) {
-        const sf = this.snowflakes[i];
-        const sp = wPt((sf.u + Math.sin(time * 1.4 + sf.drift) * 0.04 + 1) % 1, 1 - sf.v);
-        ctx.beginPath(); ctx.arc(sp.sx, sp.sy, sf.r * 0.85, 0, Math.PI * 2); ctx.fill();
-      }
     } else {
       ctx.fillStyle = 'rgba(205, 240, 255, 0.72)'; ctx.strokeStyle = INK; ctx.lineWidth = 1.6;
       for (const tri of [
@@ -865,6 +866,37 @@ export class BakeryScene extends BaseIsoScene {
 
     // Windowsill
     this._isoBox(ctx, iso, 0, a0 - 6, z0 - 6, 12, a1 + 6, z0 + 2, { top: '#fffaf2', left: '#e55447', right: '#c43a2f' }, 2.2);
+    ctx.restore();
+  }
+
+  _drawBakeryWindowDynamic(ctx, iso, win, time) {
+    if (win.broken) return;
+    const { a0, a1, z0, z1 } = win;
+    const pt = (a, z) => isoToScreen(iso, 0, a, z);
+    const wPt = (u, v) => pt(a0 + (a1 - a0) * u, z0 + (z1 - z0) * v);
+    const p00 = pt(a0, z0), p10 = pt(a1, z0), p11 = pt(a1, z1), p01 = pt(a0, z1);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(p00.sx, p00.sy); ctx.lineTo(p10.sx, p10.sy); ctx.lineTo(p11.sx, p11.sy); ctx.lineTo(p01.sx, p01.sy);
+    ctx.closePath();
+    ctx.clip();
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+    ctx.beginPath();
+    for (let i = 0; i < 18; i++) {
+      const sf = this.snowflakes[i];
+      const sp = wPt((sf.u + Math.sin(time * 1.4 + sf.drift) * 0.04 + 1) % 1, 1 - sf.v);
+      const r = sf.r * 0.85;
+      ctx.moveTo(sp.sx + r, sp.sy);
+      ctx.arc(sp.sx, sp.sy, r, 0, Math.PI * 2);
+    }
+    ctx.fill();
+
+    const midA = (a0 + a1) * 0.5, midZ = (z0 + z1) * 0.5;
+    const v0 = pt(midA, z0), v1 = pt(midA, z1), hL = pt(a0, midZ), hR = pt(a1, midZ);
+    ctx.strokeStyle = '#fff5e6'; ctx.lineWidth = 4.6;
+    ctx.beginPath(); ctx.moveTo(v0.sx, v0.sy); ctx.lineTo(v1.sx, v1.sy); ctx.moveTo(hL.sx, hL.sy); ctx.lineTo(hR.sx, hR.sy); ctx.stroke();
     ctx.restore();
   }
 

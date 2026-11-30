@@ -35,7 +35,7 @@ export class EffectsManager {
     this.roomW = opts.roomW ?? 520;
     this.roomD = opts.roomD ?? 520;
     this.wallH = opts.wallH ?? 212;
-    this.surfScale = 1.5;
+    this.surfScale = 1.15;
 
     this.floorCanvas = document.createElement('canvas');
     this.floorCanvas.width = Math.ceil(this.roomW * this.surfScale);
@@ -60,12 +60,13 @@ export class EffectsManager {
       this.signSurface = opts.sharedSignSurface;
       if (!this.signSurface.messes) this.signSurface.messes = [];
       if (!this.signSurface.nextMessId) this.signSurface.nextMessId = 1;
+      if (this.signSurface.hasSplats === undefined) this.signSurface.hasSplats = false;
       this.sharedSign = true;
     } else {
       const sc = document.createElement('canvas');
       sc.width = Math.ceil(signW);
       sc.height = Math.ceil(signH);
-      this.signSurface = { canvas: sc, ctx: sc.getContext('2d'), w: signW, h: signH, messes: [], nextMessId: 1 };
+      this.signSurface = { canvas: sc, ctx: sc.getContext('2d'), w: signW, h: signH, messes: [], nextMessId: 1, hasSplats: false };
       this.sharedSign = false;
     }
 
@@ -79,6 +80,12 @@ export class EffectsManager {
     this.doorCanvas.height = Math.ceil(this.doorH * this.doorScale);
     this.doorCtx = this.doorCanvas.getContext('2d');
     this.doorCtx.scale(this.doorScale, this.doorScale);
+
+    // Dirty flags so completely clean offscreen surfaces skip expensive affine drawImage/clip passes!
+    this.hasFloorSplats = false;
+    this.hasWallLeftSplats = false;
+    this.hasWallRightSplats = false;
+    this.hasDoorSplats = false;
 
     this.particles = [];
     this.drips = [];
@@ -127,6 +134,11 @@ export class EffectsManager {
     this.wallRightCtx.clearRect(0, 0, this.roomW, this.wallH);
     this.signCtx.clearRect(0, 0, this.signCanvas.width, this.signCanvas.height);
     this.doorCtx.clearRect(0, 0, this.doorW, this.doorH);
+    this.hasFloorSplats = false;
+    this.hasWallLeftSplats = false;
+    this.hasWallRightSplats = false;
+    this.hasDoorSplats = false;
+    this.signSurface.hasSplats = false;
     this.particles.length = 0;
     this.drips.length = 0;
     this.popups.length = 0;
@@ -205,6 +217,7 @@ export class EffectsManager {
       messes.splice(idx, 1);
       if (messes.length === 0) {
         this.signCtx.clearRect(0, 0, this.signCanvas.width, this.signCanvas.height);
+        this.signSurface.hasSplats = false;
         for (let i = this.drips.length - 1; i >= 0; i--) {
           if (this.drips[i].target === 'sign') this.drips.splice(i, 1);
         }
@@ -297,11 +310,22 @@ export class EffectsManager {
       this.messes.splice(idx, 1);
       // If that was the last tracked mess on this surface, do a sparkling finish pass so zero stray specks remain!
       if (!this.messes.some((other) => other.target === target)) {
-        if (target === 'floor') this.floorCtx.clearRect(0, 0, this.roomW, this.roomD);
-        else if (target === 'wallLeft') this.wallLeftCtx.clearRect(0, 0, this.roomD, this.wallH);
-        else if (target === 'wallRight') this.wallRightCtx.clearRect(0, 0, this.roomW, this.wallH);
-        else if (target === 'door') this.doorCtx.clearRect(0, 0, this.doorW, this.doorH);
-        else if (target === 'sign') this.signCtx.clearRect(0, 0, this.signCanvas.width, this.signCanvas.height);
+        if (target === 'floor') {
+          this.floorCtx.clearRect(0, 0, this.roomW, this.roomD);
+          this.hasFloorSplats = false;
+        } else if (target === 'wallLeft') {
+          this.wallLeftCtx.clearRect(0, 0, this.roomD, this.wallH);
+          this.hasWallLeftSplats = false;
+        } else if (target === 'wallRight') {
+          this.wallRightCtx.clearRect(0, 0, this.roomW, this.wallH);
+          this.hasWallRightSplats = false;
+        } else if (target === 'door') {
+          this.doorCtx.clearRect(0, 0, this.doorW, this.doorH);
+          this.hasDoorSplats = false;
+        } else if (target === 'sign') {
+          this.signCtx.clearRect(0, 0, this.signCanvas.width, this.signCanvas.height);
+          this.signSurface.hasSplats = false;
+        }
         for (let i = this.drips.length - 1; i >= 0; i--) {
           if (this.drips[i].target === target) this.drips.splice(i, 1);
         }
@@ -452,6 +476,7 @@ export class EffectsManager {
 
   // Splat sticky blood directly onto the arched elf door in door-local coordinates (u, dv)
   splatDoor(u, dv, radius, vx = 0, vy = 0, spawnDrip = true) {
+    this.hasDoorSplats = true;
     const ctx = this.doorCtx;
     ctx.save();
     this._traceDoorArchLocal(ctx);
@@ -479,6 +504,7 @@ export class EffectsManager {
 
   // Splat flat onto the room-local floorboards (automatically isometric-projected at any viewport size!)
   splatFloor(iso, rx, ry, radius, svx = 0, svy = 0) {
+    this.hasFloorSplats = true;
     const ix = Math.max(0.1, iso.isoX);
     const iy = Math.max(0.1, iso.isoY);
     const fvx = 0.5 * (svx / ix + svy / iy);
@@ -497,6 +523,7 @@ export class EffectsManager {
 
     if (!isBackRight) {
       // Back-Left wall (x = 0, coords (ry, wallH - rz))
+      this.hasWallLeftSplats = true;
       this._drawSplat(this.wallLeftCtx, ry, dv, radius * 1.05, svx, svy, 0.92, 1.0);
       this._recordMess('wallLeft', ry, dv, radius);
       if (spawnDrip && radius > 5 && this.drips.length < 110) {
@@ -537,6 +564,7 @@ export class EffectsManager {
 
     if (nearDoor && door) {
       // Paint onto the surrounding wall while clipping OUT the doorway arch opening!
+      this.hasWallRightSplats = true;
       const ctx = this.wallRightCtx;
       ctx.save();
       ctx.beginPath();
@@ -547,6 +575,7 @@ export class EffectsManager {
       ctx.restore();
       if (!insideArch) this._recordMess('wallRight', rx, dv, radius);
     } else {
+      this.hasWallRightSplats = true;
       this._drawSplat(this.wallRightCtx, rx, dv, radius * 1.05, svx, svy, 0.92, 1.0);
       this._recordMess('wallRight', rx, dv, radius);
     }
@@ -578,6 +607,7 @@ export class EffectsManager {
   }
 
   splatSign(localX, localY, radius, vx = 0, vy = 0) {
+    this.signSurface.hasSplats = true;
     const cx = localX + this.signW * 0.5;
     const cy = localY + this.signH * 0.5;
     this._drawSplat(this.signCtx, cx, cy, radius, vx, vy, 0.94, 1.0);
@@ -597,6 +627,7 @@ export class EffectsManager {
   }
 
   smearFloor(iso, rx1, ry1, rx2, ry2, width = 7, alpha = 0.42) {
+    this.hasFloorSplats = true;
     const ctx = this.floorCtx;
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -612,6 +643,7 @@ export class EffectsManager {
   }
 
   scorchFloor(iso, rx, ry, radius) {
+    this.hasFloorSplats = true;
     const ctx = this.floorCtx;
     const r = radius * 1.15;
     ctx.save();
@@ -629,6 +661,7 @@ export class EffectsManager {
   }
 
   poolFloor(iso, rx, ry, radius) {
+    this.hasFloorSplats = true;
     const ctx = this.floorCtx;
     const r = radius * 1.15;
     ctx.save();
@@ -643,6 +676,7 @@ export class EffectsManager {
 
   // Colored bakery splatter (frosting, cocoa, flour smudges) on the tiled floor (elves mop it up too!)
   splatCustomFloor(iso, rx, ry, radius, color, alpha = 0.85) {
+    this.hasFloorSplats = true;
     const ctx = this.floorCtx;
     const r = radius * 1.15;
     ctx.save();
@@ -1326,75 +1360,101 @@ export class EffectsManager {
 
   renderRoomSplatters(ctx, iso, windows = null) {
     // 1. Back-Left wall splatters (x = 0, broken windows masked out!)
-    ctx.save();
-    ctx.transform(-iso.isoX, iso.isoY, 0, 1, iso.originX, iso.originY - iso.wallH);
-    const brokenLeft = windows ? windows.filter((w) => w.broken && w.wall === 'left') : [];
-    if (brokenLeft.length > 0) {
-      ctx.beginPath();
-      ctx.rect(0, 0, this.roomD, this.wallH);
-      for (const w of brokenLeft) {
-        ctx.rect(w.a0, this.wallH - w.z1, w.a1 - w.a0, w.z1 - w.z0);
+    if (this.hasWallLeftSplats) {
+      ctx.save();
+      ctx.transform(-iso.isoX, iso.isoY, 0, 1, iso.originX, iso.originY - iso.wallH);
+      let hasBrokenLeft = false;
+      if (windows) {
+        for (let i = 0; i < windows.length; i++) {
+          if (windows[i].broken && windows[i].wall === 'left') { hasBrokenLeft = true; break; }
+        }
       }
-      ctx.clip('evenodd');
+      if (hasBrokenLeft) {
+        ctx.beginPath();
+        ctx.rect(0, 0, this.roomD, this.wallH);
+        for (const w of windows) {
+          if (w.broken && w.wall === 'left') {
+            ctx.rect(w.a0, this.wallH - w.z1, w.a1 - w.a0, w.z1 - w.z0);
+          }
+        }
+        ctx.clip('evenodd');
+      }
+      ctx.drawImage(this.wallLeftCanvas, 0, 0, this.roomD, this.wallH);
+      ctx.restore();
     }
-    ctx.drawImage(this.wallLeftCanvas, 0, 0, this.roomD, this.wallH);
-    ctx.restore();
 
     // 2. Back-Right wall splatters (y = 0, doorway arch & broken windows masked out!)
-    ctx.save();
-    ctx.transform(iso.isoX, iso.isoY, 0, 1, iso.originX, iso.originY - iso.wallH);
-    const brokenRight = windows ? windows.filter((w) => w.broken && w.wall === 'right') : [];
-    if (brokenRight.length > 0) {
-      ctx.beginPath();
-      ctx.rect(0, 0, this.roomW, this.wallH);
-      for (const w of brokenRight) {
-        ctx.rect(w.a0, this.wallH - w.z1, w.a1 - w.a0, w.z1 - w.z0);
+    if (this.hasWallRightSplats) {
+      ctx.save();
+      ctx.transform(iso.isoX, iso.isoY, 0, 1, iso.originX, iso.originY - iso.wallH);
+      let hasBrokenRight = false;
+      if (windows) {
+        for (let i = 0; i < windows.length; i++) {
+          if (windows[i].broken && windows[i].wall === 'right') { hasBrokenRight = true; break; }
+        }
       }
-      ctx.clip('evenodd');
+      if (hasBrokenRight) {
+        ctx.beginPath();
+        ctx.rect(0, 0, this.roomW, this.wallH);
+        for (const w of windows) {
+          if (w.broken && w.wall === 'right') {
+            ctx.rect(w.a0, this.wallH - w.z1, w.a1 - w.a0, w.z1 - w.z0);
+          }
+        }
+        ctx.clip('evenodd');
+      }
+      ctx.drawImage(this.wallRightCanvas, 0, 0, this.roomW, this.wallH);
+      ctx.restore();
     }
-    ctx.drawImage(this.wallRightCanvas, 0, 0, this.roomW, this.wallH);
-    ctx.restore();
 
     // 3. Floorboard splatters, smears, puddles & scorch marks (z = 0)
-    ctx.save();
-    ctx.transform(iso.isoX, iso.isoY, -iso.isoX, iso.isoY, iso.originX, iso.originY);
-    ctx.drawImage(this.floorCanvas, 0, 0, this.roomW, this.roomD);
-    ctx.restore();
+    if (this.hasFloorSplats) {
+      ctx.save();
+      ctx.transform(iso.isoX, iso.isoY, -iso.isoX, iso.isoY, iso.originX, iso.originY);
+      ctx.drawImage(this.floorCanvas, 0, 0, this.roomW, this.roomD);
+      ctx.restore();
+    }
   }
 
   renderParticles(ctx, iso, layer = 'all') {
-    for (const p of this.particles) {
+    const len = this.particles.length;
+    if (len === 0) return;
+
+    const { originX, originY, isoX, isoY, roomW, roomD } = iso;
+    ctx.save();
+    for (let idx = 0; idx < len; idx++) {
+      const p = this.particles[idx];
       if (layer !== 'all') {
-        const behind = (p.x < -1 && p.y <= iso.roomD + 4) || (p.y < -1 && p.x <= iso.roomW + 4);
+        const behind = (p.x < -1 && p.y <= roomD + 4) || (p.y < -1 && p.x <= roomW + 4);
         if (layer === 'behind' && !behind) continue;
         if (layer === 'front' && behind) continue;
       }
 
       const alpha = Math.min(1, p.life / (p.maxLife * 0.35));
-      const scr = isoToScreen(iso, p.x, p.y, p.z);
-      const svx = (p.vx - p.vy) * iso.isoX;
-      const svy = (p.vx + p.vy) * iso.isoY - p.vz;
+      const sx = originX + (p.x - p.y) * isoX;
+      const sy = originY + (p.x + p.y) * isoY - p.z;
+      const svx = (p.vx - p.vy) * isoX;
+      const svy = (p.vx + p.vy) * isoY - p.vz;
 
-      ctx.save();
-      ctx.globalAlpha = p.type === 'smoke' ? alpha * 0.48 : p.type === 'flour' ? alpha * 0.72 : alpha;
+      const type = p.type;
+      ctx.globalAlpha = type === 'smoke' ? alpha * 0.48 : type === 'flour' ? alpha * 0.72 : alpha;
 
-      if (p.type === 'blood' || p.type === 'water' || p.type === 'frosting') {
+      if (type === 'blood' || type === 'water' || type === 'frosting') {
         const ang = Math.atan2(svy, svx);
         const spd = Math.hypot(svx, svy);
         const elong = Math.min(2.4, 1 + spd * 0.0022);
-        ctx.translate(scr.sx, scr.sy);
-        ctx.rotate(ang);
         ctx.fillStyle = p.color;
         ctx.beginPath();
-        ctx.ellipse(0, 0, p.r * elong, p.r * 0.78, 0, 0, Math.PI * 2);
+        ctx.ellipse(sx, sy, p.r * elong, p.r * 0.78, ang, 0, Math.PI * 2);
         ctx.fill();
-        if (p.type === 'frosting') {
+        if (type === 'frosting') {
           ctx.strokeStyle = 'rgba(42, 23, 16, 0.55)';
           ctx.lineWidth = 1.1;
           ctx.stroke();
         }
-      } else if (p.type === 'crumb') {
-        ctx.translate(scr.sx, scr.sy);
+      } else if (type === 'crumb') {
+        ctx.save();
+        ctx.translate(sx, sy);
         ctx.rotate(p.rot);
         ctx.fillStyle = p.color;
         ctx.strokeStyle = '#2a1710';
@@ -1407,8 +1467,10 @@ export class EffectsManager {
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
-      } else if (p.type === 'marshmallow') {
-        ctx.translate(scr.sx, scr.sy);
+        ctx.restore();
+      } else if (type === 'marshmallow') {
+        ctx.save();
+        ctx.translate(sx, sy);
         ctx.rotate(p.rot);
         ctx.fillStyle = p.color;
         ctx.strokeStyle = '#2a1710';
@@ -1417,16 +1479,18 @@ export class EffectsManager {
         ctx.roundRect(-p.r * 0.8, -p.r * 0.65, p.r * 1.6, p.r * 1.3, 2.5);
         ctx.fill();
         ctx.stroke();
-      } else if (p.type === 'spark') {
+        ctx.restore();
+      } else if (type === 'spark') {
         ctx.strokeStyle = p.color;
         ctx.lineWidth = p.r;
         ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.moveTo(scr.sx, scr.sy);
-        ctx.lineTo(scr.sx - svx * 0.03, scr.sy - svy * 0.03);
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx - svx * 0.03, sy - svy * 0.03);
         ctx.stroke();
-      } else if (p.type === 'glass') {
-        ctx.translate(scr.sx, scr.sy);
+      } else if (type === 'glass') {
+        ctx.save();
+        ctx.translate(sx, sy);
         ctx.rotate(p.rot);
         ctx.fillStyle = p.color;
         ctx.strokeStyle = '#2a1710';
@@ -1442,8 +1506,10 @@ export class EffectsManager {
         }
         ctx.fill();
         ctx.stroke();
-      } else if (p.type === 'straw') {
-        ctx.translate(scr.sx, scr.sy);
+        ctx.restore();
+      } else if (type === 'straw') {
+        ctx.save();
+        ctx.translate(sx, sy);
         ctx.rotate(p.rot);
         ctx.fillStyle = p.color;
         ctx.strokeStyle = '#2a1710';
@@ -1452,29 +1518,28 @@ export class EffectsManager {
         ctx.roundRect(-p.r, -1.7, p.r * 2, 3.4, 1.5);
         ctx.fill();
         ctx.stroke();
-      } else if (p.type === 'feather') {
-        ctx.translate(scr.sx, scr.sy);
-        ctx.rotate(p.rot);
+        ctx.restore();
+      } else if (type === 'feather') {
         ctx.fillStyle = p.color;
         ctx.strokeStyle = '#2a1710';
         ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.ellipse(0, 0, p.r * 1.15, p.r * 0.48, 0, 0, Math.PI * 2);
+        ctx.ellipse(sx, sy, p.r * 1.15, p.r * 0.48, p.rot, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
-      } else if (p.type === 'craft') {
+      } else if (type === 'craft') {
         ctx.fillStyle = p.color;
         ctx.strokeStyle = '#2a1710';
         ctx.lineWidth = 1.1;
         ctx.beginPath();
-        ctx.arc(scr.sx, scr.sy, Math.max(1.2, p.r), 0, Math.PI * 2);
+        ctx.arc(sx, sy, Math.max(1.2, p.r), 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
-      } else if (p.type === 'bubble') {
+      } else if (type === 'bubble') {
         ctx.fillStyle = p.color;
-        ctx.globalAlpha *= 0.65;
+        ctx.globalAlpha = alpha * 0.65;
         ctx.beginPath();
-        ctx.arc(scr.sx, scr.sy, Math.max(1.8, p.r), 0, Math.PI * 2);
+        ctx.arc(sx, sy, Math.max(1.8, p.r), 0, Math.PI * 2);
         ctx.fill();
         ctx.globalAlpha = Math.min(1, alpha * 0.9);
         ctx.strokeStyle = '#6ec8e8';
@@ -1482,16 +1547,16 @@ export class EffectsManager {
         ctx.stroke();
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
-        ctx.arc(scr.sx - p.r * 0.32, scr.sy - p.r * 0.32, Math.max(0.8, p.r * 0.28), 0, Math.PI * 2);
+        ctx.arc(sx - p.r * 0.32, sy - p.r * 0.32, Math.max(0.8, p.r * 0.28), 0, Math.PI * 2);
         ctx.fill();
       } else {
         ctx.fillStyle = p.color;
         ctx.beginPath();
-        ctx.arc(scr.sx, scr.sy, Math.max(0.5, p.r), 0, Math.PI * 2);
+        ctx.arc(sx, sy, Math.max(0.5, p.r), 0, Math.PI * 2);
         ctx.fill();
       }
-      ctx.restore();
     }
+    ctx.restore();
   }
 
   renderPopups(ctx) {
