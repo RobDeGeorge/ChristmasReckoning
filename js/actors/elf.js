@@ -217,6 +217,7 @@ export class Elf extends RagdollActor {
   }
 
   getLines(category) {
+    if (category === 'chimney') return CHIMNEY_LINES;
     return ELF_LINES[category] || super.getLines(category);
   }
 
@@ -395,42 +396,8 @@ export class Elf extends RagdollActor {
     }
   }
 
-  enterChimney(fireplace, iso, fx, audio, onChimneyRumble = null) {
-    if (this.inChimney) return;
-    this.inChimney = true;
-    this.chimneyTimer = 0.48;
-    this.state = 'rag';
-    this.prop = null;
-    if (onChimneyRumble) onChimneyRumble(0.55);
-
-    audio.playChimneyDrop();
-    fx.emitSmoke3D(fireplace.chimCenterX, fireplace.chimCenterY, fireplace.chimTopZ + 4, 6);
-    fx.emitDust3D(fireplace.chimCenterX, fireplace.chimCenterY, fireplace.chimTopZ + 2, 6, '#3a302b');
-    fx.addShake(4);
-
-    const topScr = isoToScreen(iso, fireplace.chimCenterX, fireplace.chimCenterY, fireplace.chimTopZ + 14);
-    fx.addImpactPopup(topScr.sx, topScr.sy - 14, 'FWOOMP!', '#ff9e00');
-    if (this.alive) {
-      this.fear = Math.max(this.fear, 6.0);
-      fx.addSpeechPopup(topScr.sx, topScr.sy - 42, pick(CHIMNEY_LINES), true, null);
-      audio.playScream(1.15);
-    }
-
-    const hip = this.p[2];
-    const dx = fireplace.chimCenterX - hip.x;
-    const dy = fireplace.chimCenterY - hip.y;
-    const dz = (fireplace.chimTopZ - 14) - hip.z;
-    for (const pt of this.p) {
-      if (pt.pin) continue;
-      pt.x = pt.px = pt.x + dx * 0.7;
-      pt.y = pt.py = pt.y + dy * 0.7;
-      pt.z = pt.pz = pt.z + dz * 0.7;
-    }
-  }
-
   update(dt, t, env, scares, grabs, fx, audio, onDeath) {
     const { iso } = env;
-
     // Baking inside the brick cookie oven -> DING! fiery cannonball launch!
     if (this.inOven) {
       this._stepInOven(dt, env, fx, audio);
@@ -439,55 +406,7 @@ export class Elf extends RagdollActor {
 
     // Sliding down the brick chimney shaft -> fiery hearth cannon ejection!
     if (this.inChimney) {
-      const fp = env.fireplace;
-      this.chimneyTimer -= dt;
-      if (fp) {
-        if (Math.random() < dt * 26) fx.emitSmoke3D(fp.chimCenterX, fp.chimCenterY, fp.chimTopZ + 4, 1);
-        if (Math.random() < dt * 16) fx.emitFlame3D(fp.chimCenterX, fp.chimCenterY, fp.chimTopZ + 2, 1);
-        const frac = 1 - clamp(this.chimneyTimer / 0.48, 0, 1);
-        const targetZ = fp.chimTopZ - 14 + (fp.centerZ - (fp.chimTopZ - 14)) * frac;
-        const hip = this.p[2];
-        const dz = targetZ - hip.z;
-        for (const pt of this.p) {
-          pt.x = pt.px = fp.chimCenterX;
-          pt.y = pt.py = fp.chimCenterY;
-          pt.z = pt.pz = pt.z + dz;
-        }
-      }
-      if (this.chimneyTimer <= 0) {
-        this.inChimney = false;
-        this.chimneyCooldown = 1.2;
-        if (fp) {
-          const hip = this.p[2];
-          const sx = (fp.x1 + 6) - hip.x;
-          const sy = fp.centerY - hip.y;
-          const sz = (fp.centerZ + 4) - hip.z;
-          for (const pt of this.p) {
-            if (pt.pin) continue;
-            pt.x += sx; pt.y += sy; pt.z = Math.max(pt.r + 4, pt.z + sz);
-            pt.px = pt.x; pt.py = pt.y; pt.pz = pt.z;
-          }
-          const launchVx = 560 + rand(0, 190);
-          const launchVy = rand(-150, 150);
-          const launchVz = 260 + rand(0, 120);
-          for (const pt of this.p) {
-            if (pt.pin) continue;
-            setPointVel3D(pt, launchVx + rand(-50, 50), launchVy + rand(-50, 50), launchVz + rand(-40, 50));
-          }
-
-          this.burnAmount = Math.max(this.burnAmount, 0.34);
-          this.dizzyTimer = Math.max(this.dizzyTimer, 1.5);
-          this.ignite(iso, fx, audio);
-          audio.playChimneyBlast();
-          fx.emitFlame3D(fp.x1 + 6, fp.centerY, fp.centerZ, 10);
-          fx.burstSparks3D(fp.x1 + 8, fp.centerY, fp.centerZ + 6, 14);
-          fx.emitSmoke3D(fp.x1 + 8, fp.centerY, fp.centerZ + 10, 5);
-          fx.addShake(9);
-          const hScr = isoToScreen(iso, fp.x1 + 14, fp.centerY, fp.centerZ + 22);
-          fx.addImpactPopup(hScr.sx, hScr.sy - 16, pick(['FOOM!!', 'HO HO HOT!!']), '#ff6b00');
-          scares.push({ x: fp.x1 + 24, y: fp.centerY, t: 2.2 });
-        }
-      }
+      this._stepInChimney(dt, env, scares, fx, audio);
       return;
     }
 

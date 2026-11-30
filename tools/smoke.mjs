@@ -510,6 +510,134 @@ try {
   assert(backState.sceneId === 'stables' && backState.casualties >= sumAway.casualties, 'expected to return to the same persistent Stables');
   await shot('stables-return');
 
+  // 1e. Grab & ragdoll the centerpiece "CHRISTMAS RECKONING" countdown sign!
+  const sgSc = backState.viewScale;
+  const signGrabX = (backState.signCx + backState.layout.signW * 0.38) * sgSc;
+  const signGrabY = (backState.signCy + backState.layout.signH * 0.28) * sgSc;
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: signGrabX, y: signGrabY });
+  await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: signGrabX, y: signGrabY, button: 'left', clickCount: 1 });
+  await sleep(50);
+  const sgHeld = await evalJS('window.__WORKSHOP__.getState()');
+  assert(sgHeld.signGrabCount === 1, `expected pointerdown on sign to grab it, got signGrabCount=${sgHeld.signGrabCount}`);
+
+  // Swing & tilt it by its right corner first
+  for (let i = 1; i <= 8; i++) {
+    const t = i / 8;
+    await cdp('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      x: signGrabX + 65 * t,
+      y: signGrabY + 88 * t,
+      buttons: 1,
+    });
+    await sleep(18);
+  }
+  const sgTilt = await evalJS('window.__WORKSHOP__.getState()');
+  assert(
+    Math.abs(sgTilt.signAngle) > 0.15 || Math.abs(sgTilt.signDy) > 25,
+    `expected grabbed sign to tilt/swing like a ragdoll, angle=${sgTilt.signAngle}, dy=${sgTilt.signDy}`
+  );
+  assert(
+    sgTilt.signRopesIntact === 2,
+    `expected moderate tug not to snap ropes yet, intact=${sgTilt.signRopesIntact}`
+  );
+  await shot('sign-tilt');
+
+  // Work at yanking a corner hard down into the room to fray & snap the ropes!
+  const targetActor = sgTilt.actors.find((a) => a.alive && a.overFloor) || sgTilt.actors[0];
+  const smashX = (targetActor ? targetActor.x : 640) * sgSc;
+  const smashY = Math.max(540 * sgSc, (targetActor ? targetActor.y : 540) * sgSc);
+  for (let i = 1; i <= 14; i++) {
+    const t = i / 14;
+    await cdp('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      x: (signGrabX + 65) + (smashX - (signGrabX + 65)) * t,
+      y: (signGrabY + 88) + (smashY - (signGrabY + 88)) * t,
+      buttons: 1,
+    });
+    await sleep(22);
+  }
+  // Keep tugging/shaking at the bottom so the rope frays and finally snaps
+  for (let j = 0; j < 18; j++) {
+    const wob = (j % 2 === 0 ? 1 : -1) * 48 * sgSc;
+    await cdp('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      x: smashX + wob,
+      y: smashY + 45 * sgSc,
+      buttons: 1,
+    });
+    await sleep(45);
+    const cur = await evalJS('window.__WORKSHOP__.getState()');
+    if (cur.signRopesIntact < 2) break;
+  }
+  const sgSnapped = await evalJS('window.__WORKSHOP__.getState()');
+  assert(
+    sgSnapped.signRopesIntact < 2,
+    `expected sustained hard yanking to snap at least one rope, intact=${sgSnapped.signRopesIntact}`
+  );
+  await shot('sign-ragdoll-free');
+
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: smashX, y: smashY, button: 'left', clickCount: 1 });
+  await sleep(220);
+  const sgAfter = await evalJS('window.__WORKSHOP__.getState()');
+  assert(sgAfter.signGrabCount === 0, 'expected sign grab to release cleanly');
+  assert(
+    Number.isFinite(sgAfter.signCx) && Number.isFinite(sgAfter.signCy) && Number.isFinite(sgAfter.signAngle),
+    'expected sign physics state to stay finite after release'
+  );
+  await shot('sign-released');
+
+  // 1f. Calm down all scenes -> Sign-Cleaning Penguin pops out from behind the bloody countdown sign,
+  // hops onto the front with a soapy sponge to scrub it, and can be grabbed right off the sign!
+  await evalJS('window.__WORKSHOP__.fastForwardCalm(6.5)');
+  // Ensure any lingering alive ragdolls settle if needed
+  await sleep(150);
+  await evalJS('window.__WORKSHOP__.fastForwardCalm(6.5)');
+  const pgPeek = await waitFor((s) => s.signPenguinCount >= 1, 2400);
+  assert(
+    pgPeek.signPenguinCount >= 1,
+    `expected a sign-cleaning penguin to peek out when calm & sign is dirty (messes=${pgPeek.signMessCount}, calm=${pgPeek.globalCalmTimer})`
+  );
+  await sleep(320);
+  await shot('penguin-peek');
+
+  const pgClean = await waitFor(
+    (s) => s.signPenguins.some((p) => p.signMode === 'clean' && !p.behindSign),
+    4200
+  );
+  assert(
+    pgClean.signPenguins.some((p) => p.signMode === 'clean' && !p.behindSign),
+    `expected penguin to hop over onto the front of the sign to scrub it (state=${JSON.stringify(pgClean.signPenguins)}, threat=${pgClean.workshopThreat})`
+  );
+  await sleep(450);
+  await shot('penguin-clean');
+
+  // Grab the penguin right off the sign and fling it into the room!
+  const cleanP = (await evalJS('window.__WORKSHOP__.getState()')).signPenguins.find((p) => !p.behindSign) || pgClean.signPenguins[0];
+  const pgSc = pgClean.viewScale;
+  const pgStartX = cleanP.headX * pgSc;
+  const pgStartY = cleanP.headY * pgSc;
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pgStartX, y: pgStartY });
+  await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: pgStartX, y: pgStartY, button: 'left', clickCount: 1 });
+  await sleep(50);
+  const pgGrab = await evalJS('window.__WORKSHOP__.getState()');
+  assert(
+    pgGrab.grabCount === 1 && pgGrab.penguinCount >= 1,
+    `expected clicking penguin on sign to grab it into the room (grabCount=${pgGrab.grabCount}, penguinCount=${pgGrab.penguinCount})`
+  );
+  for (let i = 1; i <= 8; i++) {
+    const t = i / 8;
+    await cdp('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      x: pgStartX + (640 * pgSc - pgStartX) * t,
+      y: pgStartY + (430 * pgSc - pgStartY) * t,
+      buttons: 1,
+    });
+    await sleep(18);
+  }
+  await shot('penguin-grabbed');
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 640 * pgSc, y: 430 * pgSc, button: 'left', clickCount: 1 });
+  await sleep(180);
+
   // 2. Portrait Mobile (390x844) with touch emulation — Workshop, Stables & Bakery!
   await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   await cdp('Emulation.setDeviceMetricsOverride', {
@@ -536,6 +664,7 @@ try {
   assert(errors.length === 0, `Browser errors:\n${errors.join('\n')}`);
   console.log('Smoke test passed (Workshop + Stables + Bakery, desktop + mobile, zero errors).');
 } finally {
+  if (errors.length) console.error('Browser errors:\n' + errors.join('\n'));
   ws.close();
   chrome.kill();
   server.close();

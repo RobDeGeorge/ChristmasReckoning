@@ -378,7 +378,7 @@ export class BaseIsoScene {
     ctx.globalAlpha = 1;
   }
 
-  // Centerpiece Swinging "CHRISTMAS RECKONING" Countdown Sign
+  // Centerpiece Swinging / Ragdoll "CHRISTMAS RECKONING" Countdown Sign
   renderCountdownSign(ctx, sign, ceilingY, signBloodCanvas, time) {
     const cd = getChristmasCountdown();
     const halfW = sign.w * 0.5;
@@ -388,28 +388,120 @@ export class BaseIsoScene {
     const rightRing = sign.localToWorld(halfW - 44, -halfH + 4);
     const leftAnchorX = sign.restX - halfW + 44;
     const rightAnchorX = sign.restX + halfW - 44;
+    const anchorY = ceilingY - 4;
+    const restLen = sign.getRopeRestLen ? sign.getRopeRestLen() : Math.max(14, (sign.restY - halfH + 4) - anchorY);
 
     ctx.save();
-    for (const [ax, rx, ry] of [
-      [leftAnchorX, leftRing.x, leftRing.y],
-      [rightAnchorX, rightRing.x, rightRing.y],
-    ]) {
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 8.5;
-      ctx.lineCap = 'round';
-      ctx.beginPath(); ctx.moveTo(ax, ceilingY - 4); ctx.lineTo(rx, ry); ctx.stroke();
-      ctx.strokeStyle = '#d4a36a';
-      ctx.lineWidth = 4.2;
-      ctx.beginPath(); ctx.moveTo(ax, ceilingY - 4); ctx.lineTo(rx, ry); ctx.stroke();
+    ctx.lineCap = 'round';
+    const ropeEntries = [
+      [0, leftAnchorX, leftRing.x, leftRing.y],
+      [1, rightAnchorX, rightRing.x, rightRing.y],
+    ];
+    for (const [idx, ax, rx, ry] of ropeEntries) {
+      const rope = sign.ropes ? sign.ropes[idx] : { intact: true, visualStress: 0 };
+      if (rope.intact || sign.reeling) {
+        const dx = rx - ax;
+        const dy = ry - anchorY;
+        const dist = Math.hypot(dx, dy) || 1;
+        const targetLen = sign.reeling ? sign.reelLen : restLen;
+        const slack = Math.max(0, targetLen - dist);
+        const stress = sign.reeling ? 0 : (rope.visualStress || 0);
+        const strain = sign.reeling ? 0 : (rope.strain || 0);
+        const vib = stress > 0.25 ? Math.sin(time * (68 + strain * 40) + idx * 2.1) * (stress * 2.4 + strain * 2.2) : 0;
+        const nx = -dy / dist;
+        const ny = dx / dist;
+        const mx = (ax + rx) * 0.5 + nx * vib;
+        const my = (anchorY + ry) * 0.5 + ny * vib + Math.min(46, Math.sqrt(Math.max(0, targetLen * targetLen - dist * dist)) * 0.42);
+
+        const traceRope = () => {
+          ctx.beginPath();
+          ctx.moveTo(ax, anchorY);
+          if (slack > 2 || Math.abs(vib) > 0.2) {
+            ctx.quadraticCurveTo(mx, my, rx, ry);
+          } else {
+            ctx.lineTo(rx, ry);
+          }
+        };
+
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = Math.max(5.8, 8.5 - stress * 1.4 - strain * 1.1);
+        traceRope();
+        ctx.stroke();
+
+        ctx.strokeStyle = strain > 0.5 ? '#e85b3a' : (stress > 0.65 ? '#e68c55' : '#d4a36a');
+        ctx.lineWidth = Math.max(2.3, 4.2 - stress * 0.9 - strain * 0.7);
+        traceRope();
+        ctx.stroke();
+
+        // Visible fraying rope fibers popping out as the player works the rope toward breaking!
+        if (strain > 0.22) {
+          const frayCount = strain > 0.65 ? 3 : 2;
+          ctx.strokeStyle = '#f0cfa0';
+          ctx.lineWidth = 1.7;
+          for (let f = 0; f < frayCount; f++) {
+            const u = 0.35 + f * 0.16;
+            const fx0 = ax + dx * u + nx * vib * 0.7;
+            const fy0 = anchorY + dy * u + ny * vib * 0.7;
+            const side = (f % 2 === 0 ? 1 : -1) * (idx === 0 ? 1 : -1);
+            const len = 5 + strain * 7;
+            ctx.beginPath();
+            ctx.moveTo(fx0, fy0);
+            ctx.lineTo(fx0 + (nx * side * 0.85 + (dx / dist) * 0.35) * len, fy0 + (ny * side * 0.85 + (dy / dist) * 0.35) * len);
+            ctx.stroke();
+          }
+        }
+      } else {
+        // Snapped ceiling stub dangling from top anchor + frayed fibers
+        const sx = rope.stubX || ax;
+        const sy = rope.stubY || (anchorY + 22);
+        const sdx = sx - ax;
+        const sdy = sy - anchorY;
+        const sd = Math.hypot(sdx, sdy) || 1;
+        const sux = sdx / sd;
+        const suy = sdy / sd;
+
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 8.2;
+        ctx.beginPath(); ctx.moveTo(ax, anchorY); ctx.lineTo(sx, sy); ctx.stroke();
+        ctx.strokeStyle = '#d4a36a';
+        ctx.lineWidth = 4.0;
+        ctx.beginPath(); ctx.moveTo(ax, anchorY); ctx.lineTo(sx, sy); ctx.stroke();
+        // Frayed tip strands
+        ctx.strokeStyle = '#e6c28b';
+        ctx.lineWidth = 1.8;
+        for (const spread of [-0.55, 0, 0.55]) {
+          const ang = Math.atan2(suy, sux) + spread;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(sx + Math.cos(ang) * 7, sy + Math.sin(ang) * 7);
+          ctx.stroke();
+        }
+
+        // Short frayed rope tail dangling off the sign's brass ring
+        const rAng = rope.ringStubAngle ?? Math.PI * 0.5;
+        const tx = rx + Math.cos(rAng) * 14;
+        const ty = ry + Math.sin(rAng) * 14;
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 7.4;
+        ctx.beginPath(); ctx.moveTo(rx, ry); ctx.lineTo(tx, ty); ctx.stroke();
+        ctx.strokeStyle = '#d4a36a';
+        ctx.lineWidth = 3.5;
+        ctx.beginPath(); ctx.moveTo(rx, ry); ctx.lineTo(tx, ty); ctx.stroke();
+      }
     }
+    ctx.restore();
+
+    // Soft screen-aligned drop shadow so lighting stays natural even when the sign spins upside-down
+    ctx.save();
+    ctx.translate(sign.cx + 6, sign.cy + 9);
+    ctx.rotate(sign.angle);
+    ctx.fillStyle = 'rgba(18, 10, 8, 0.34)';
+    ctx.beginPath(); ctx.roundRect(-halfW, -halfH, sign.w, sign.h, 20); ctx.fill();
     ctx.restore();
 
     ctx.save();
     ctx.translate(sign.cx, sign.cy);
     ctx.rotate(sign.angle);
-
-    ctx.fillStyle = 'rgba(18, 10, 8, 0.34)';
-    ctx.beginPath(); ctx.roundRect(-halfW + 6, -halfH + 9, sign.w, sign.h, 20); ctx.fill();
 
     ctx.fillStyle = '#b9763c';
     ctx.strokeStyle = INK;

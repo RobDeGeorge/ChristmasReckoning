@@ -324,23 +324,101 @@ export class WorkshopAudio {
   }
 
   // Hollow wooden thonk when hitting the hanging countdown sign
-  playSignBonk() {
+  playSignBonk(intensity = 1) {
     if (!this._canPlaySfx()) return;
     const now = this.ctx.currentTime;
     if (now - this.lastSignBonkTime < 0.07) return;
     this.lastSignBonkTime = now;
 
+    const k = Math.max(0.4, Math.min(1.45, intensity));
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(210, now);
-    osc.frequency.exponentialRampToValueAtTime(88, now + 0.13);
-    g.gain.setValueAtTime(0.24, now);
+    osc.frequency.setValueAtTime(195 + k * 24, now);
+    osc.frequency.exponentialRampToValueAtTime(76 + k * 12, now + 0.13);
+    g.gain.setValueAtTime(Math.min(0.32, 0.22 * k), now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
     osc.connect(g);
     g.connect(this.ctx.destination);
     osc.start(now);
     osc.stop(now + 0.15);
+  }
+
+  // Tactile hollow wood clack + rope creak when grabbing the countdown sign
+  playSignGrab() {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(260, now);
+    osc.frequency.exponentialRampToValueAtTime(145, now + 0.075);
+    g.gain.setValueAtTime(0.16, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.09);
+
+    if (this.noiseBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(920, now);
+      bp.Q.value = 3.2;
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.06, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+      src.connect(bp);
+      bp.connect(ng);
+      ng.connect(this.ctx.destination);
+      src.start(now);
+      src.stop(now + 0.08);
+    }
+  }
+
+  // Crisp twang + frayed rope snap when yanking a countdown sign rope free
+  playRopeSnap() {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+
+    // Sharp snap crack
+    if (this.noiseBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1850, now);
+      bp.frequency.exponentialRampToValueAtTime(620, now + 0.09);
+      bp.Q.value = 1.8;
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.28, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+      src.connect(bp);
+      bp.connect(ng);
+      ng.connect(this.ctx.destination);
+      src.start(now);
+      src.stop(now + 0.12);
+    }
+
+    // Taut hemp twang recoil
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.exponentialRampToValueAtTime(135, now + 0.14);
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 1400;
+    g.gain.setValueAtTime(0.14, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.16);
   }
 
   // Bright North Pole shop bell ding!
@@ -1078,6 +1156,60 @@ export class WorkshopAudio {
     g.connect(this.ctx.destination);
     osc.start(now);
     osc.stop(now + 0.16);
+  }
+
+  // Cute resonant nasal "noot!" chirp for sign-cleaning penguins
+  playPenguinChirp(volume = 1.0) {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const bp = this.ctx.createBiquadFilter();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    const base = 460 + Math.random() * 140;
+    osc.frequency.setValueAtTime(base * 0.92, now);
+    osc.frequency.exponentialRampToValueAtTime(base * 1.28, now + 0.055);
+    osc.frequency.exponentialRampToValueAtTime(base * 0.86, now + 0.13);
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1180, now);
+    bp.Q.value = 3.6;
+    const amp = Math.min(0.18, 0.13 * volume);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(amp, now + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    osc.connect(bp);
+    bp.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.16);
+  }
+
+  // Panicked penguin squawk / honk-scream when grabbed or flung!
+  playPenguinScream(panicLevel = 1.0) {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastScreamTime < 0.12) return;
+    this.lastScreamTime = now;
+
+    const osc = this.ctx.createOscillator();
+    const bp = this.ctx.createBiquadFilter();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    const base = 520 + Math.random() * 140 + panicLevel * 90;
+    osc.frequency.setValueAtTime(base, now);
+    osc.frequency.exponentialRampToValueAtTime(base * 1.42, now + 0.09);
+    osc.frequency.exponentialRampToValueAtTime(base * 0.78, now + 0.28);
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1450, now);
+    bp.Q.value = 2.8;
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(Math.min(0.22, 0.15 * panicLevel), now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.30);
+    osc.connect(bp);
+    bp.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.31);
   }
 
   // Cheerful, slightly eerie music-box rendition of "Deck the Halls", "Jingle Bells", or "Dance of the Sugar Plum Fairy"

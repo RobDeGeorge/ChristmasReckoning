@@ -18,6 +18,7 @@ import {
 import { EffectsManager } from './blood.js';
 import { WorkshopAudio } from './audio.js';
 import { resolveFloorPoint } from './actors/ragdoll.js';
+import { Penguin } from './actors/penguin.js';
 import { SCENE_CATALOG, getInitialSceneId } from './scenes/registry.js';
 
 const BASE_W = 1280;
@@ -61,7 +62,13 @@ const sharedSignSurface = {
   ctx: sharedSignCanvas.getContext('2d'),
   w: sharedSign.w,
   h: sharedSign.h,
+  messes: [],
+  nextMessId: 1,
 };
+// Sign-cleaning penguins currently perched behind/on the shared countdown sign (carried across scenes until grabbed/shaken off!)
+const sharedSignPenguins = [];
+let globalCalmTimer = 0;
+let penguinSpawnCooldown = 0;
 
 // Per-scene persistent, continuously-simulated world states: every scene is created at boot and
 // keeps running in the background, so the chaos you start carries on while you visit another
@@ -78,6 +85,8 @@ const idlePointer = { active: false, inRoom: false, worldX: 0, worldY: 0, floorX
 
 // Active pointer grabs: pointerId -> { e, i, x, y, z, tx, ty, tz, lastScrX, lastScrY, scrVx, scrVy }
 const grabs = new Map();
+// Active pointer grabs on the swinging countdown sign: pointerId -> { lx, ly, tx, ty, ... }
+const signGrabs = new Map();
 
 // Tracked pointer state in world & 3D isometric floor coordinates for actor awareness & cover flushing
 const pointerState = {
@@ -160,7 +169,17 @@ function switchScene(sceneId) {
   simState = next;
   sfx = audio;
   ensureSceneReady(next);
-  sharedSign.setAnchor(next.layout.signRestX, next.layout.signRestY, next.layout.signW, next.layout.signH);
+  sharedSign.setAnchor(
+    next.layout.signRestX,
+    next.layout.signRestY,
+    next.layout.signW,
+    next.layout.signH,
+    next.layout.ceilingY,
+    worldW,
+    worldH,
+    viewportCounterOnly,
+    viewportHudBottomWorld
+  );
   audio.setMusicTheme(next.scene.musicTheme);
   document.title = `Christmas Reckoning · ${next.scene.name}`;
 
@@ -180,7 +199,17 @@ function layoutSceneState(st) {
   const { scene, fx, sign, actors } = st;
   const layout = scene.getLayout(worldW, worldH, { counterOnly: viewportCounterOnly, hudBottomWorld: viewportHudBottomWorld });
   st.layout = layout;
-  sign.setAnchor(layout.signRestX, layout.signRestY, layout.signW, layout.signH);
+  sign.setAnchor(
+    layout.signRestX,
+    layout.signRestY,
+    layout.signW,
+    layout.signH,
+    layout.ceilingY,
+    worldW,
+    worldH,
+    viewportCounterOnly,
+    viewportHudBottomWorld
+  );
   fx.resize(worldW, worldH, layout.signW, layout.signH);
 
   if (viewportCounterOnly) return;
@@ -411,6 +440,99 @@ function collideActors() {
   }
 }
 
+function handleSignEvent(ev) {
+  if (!activeState) return;
+  const { layout, fx } = activeState;
+  if (ev.type === 'snap') {
+    audio.playRopeSnap();
+    fx.addShake(5.0);
+    fx.addImpactPopup(ev.x, Math.max(26, ev.y), 'SNAP!', '#ffd26b');
+    if (!layout.counterOnly) {
+      const p3 = screenToIsoFloor(layout.iso, ev.x, ev.y, 240);
+      fx.emitSawdust3D(p3.x, p3.y, 240, 10);
+    }
+  } else if (ev.type === 'bounce') {
+    audio.playSignBonk(clamp(ev.speed / 500, 0.45, 1.3));
+    if (ev.speed > 340) {
+      fx.addShake(clamp(ev.speed * 0.0085, 1.8, 6.5));
+    }
+  } else if (ev.type === 'reattach') {
+    audio.playSignBonk(0.6);
+  } else if (ev.type === 'reelStart') {
+    audio.playSignGrab();
+  }
+}
+
+// ---- Ragdoll Countdown Sign vs Standing Actors (smash & bowl them over!) ----
+function collideSignWithActors() {
+  const { layout, fx, actors, scares } = simState;
+  if (layout.counterOnly) return;
+  if (!sharedSign.isActiveWeapon(signGrabs.size > 0)) return;
+
+  const { iso } = layout;
+  const halfW = sharedSign.w * 0.5;
+  const halfH = sharedSign.h * 0.5;
+
+  for (const A of actors) {
+    if (A.state === 'rag' || A.alpha < 0.5 || A.inChimney || A.inOven) continue;
+    let hitPt = null;
+    let hitScr = null;
+    let hitLocal = null;
+
+    for (const idx of [1, 0]) {
+      const pt = A.p[idx];
+      if (!pt || pt.hit > 0) continue;
+      const scr = isoToScreen(iso, pt.x, pt.y, pt.z);
+      const local = sharedSign.worldToLocal(scr.sx, scr.sy);
+      if (Math.abs(local.x) < halfW + pt.r && Math.abs(local.y) < halfH + pt.r) {
+        hitPt = pt;
+        hitScr = scr;
+        hitLocal = local;
+        break;
+      }
+    }
+    if (!hitPt) continue;
+
+    const svx = sharedSign.vx - sharedSign.vAngle * (hitScr.sy - sharedSign.cy);
+    const svy = sharedSign.vy + sharedSign.vAngle * (hitScr.sx - sharedSign.cx);
+    const spd = Math.hypot(svx, svy);
+    if (spd < 150) continue;
+
+    const lvx = clamp((svx / (2 * iso.isoX)) * 0.85, -1400, 1400);
+    const lvy = clamp((-svx / (2 * iso.isoX)) * 0.85, -1400, 1400);
+    const lvz = svy > 80
+      ? clamp(svy * 0.35 + 170, 190, 680)
+      : clamp(-svy * 0.78 + 200, 190, 920);
+
+    A.toRag(lvx, lvy, lvz);
+    for (const pt of A.p) pt.hit = 0.22;
+
+    const dmg = Math.max(8, (spd - 130) * 0.045);
+    const popupText = spd > 680 ? 'RECKONED!' : (spd > 420 ? 'WHACK!' : 'BONK!');
+    const lMag = Math.hypot(lvx, lvy, lvz) || 1;
+    A.hurt(dmg, 'head', hitPt, lvx / lMag, lvy / lMag, 0.3, iso, fx, sfx, handleActorDeath, { popupText });
+
+    if (spd > 310) {
+      fx.splatSign(
+        clamp(hitLocal.x, -halfW + 6, halfW - 6),
+        clamp(hitLocal.y, -halfH + 6, halfH - 6),
+        clamp(spd * 0.02, 7, 19),
+        svx * 0.2,
+        svy * 0.2
+      );
+    }
+
+    sfx.playSignBonk(clamp(spd / 450, 0.55, 1.35));
+    fx.addShake(clamp(spd * 0.011, 2.5, 9));
+    scares.push({ x: A.centerX, y: A.centerY, t: 2.0 });
+    raiseThreat(8.0);
+
+    // Subtle mass-weighted recoil on the sign
+    const recoil = clamp(A.mass * 0.14, 0.08, 0.36);
+    sharedSign.applyImpulseAt(hitScr.sx, hitScr.sy, -svx * recoil, -svy * recoil);
+  }
+}
+
 // ---- Pointer Input (Mouse & Multi-Touch Pinned 2.5D Grabbing) ----
 function nearestPoint(wx, wy, isTouch = false, excludeSet = null) {
   const { layout, actors } = activeState;
@@ -433,30 +555,99 @@ function nearestPoint(wx, wy, isTouch = false, excludeSet = null) {
   return best;
 }
 
+function nearestSignPenguinPoint(wx, wy, isTouch = false, excludeSet = null) {
+  if (sharedSignPenguins.length === 0) return null;
+  const { layout, sign } = activeState;
+  const halfW = sign.w * 0.5;
+  const halfH = sign.h * 0.5;
+  let best = null;
+  let bestDist = isTouch ? Math.max(54, 38 / Math.max(0.35, viewScale)) : 32;
+  for (let pIdx = sharedSignPenguins.length - 1; pIdx >= 0; pIdx--) {
+    const e = sharedSignPenguins[pIdx];
+    for (let i = 0; i < e.p.length; i++) {
+      if (excludeSet && excludeSet.has(e.p[i])) continue;
+      const pt = e.p[i];
+      const scr = isoToScreen(layout.iso, pt.x, pt.y, pt.z);
+      // When still peeking behind the sign, only allow grabbing points sticking past the wooden edge!
+      if (e.behindSign) {
+        const local = sign.worldToLocal(scr.sx, scr.sy);
+        if (Math.abs(local.x) < halfW - 6 && local.y > -halfH + 8) continue;
+      }
+      const d = Math.hypot(scr.sx - wx, scr.sy - wy) - pt.r * 0.75;
+      if (d < bestDist) {
+        bestDist = d;
+        best = { e, i, fromSign: true };
+      }
+    }
+  }
+  return best;
+}
+
 function onPointerDown(ev) {
   audio.unlock();
   const { layout, fx, scares, sign } = activeState;
   const isTouch = ev.pointerType === 'touch';
   const pos = clientToWorld(ev.clientX, ev.clientY);
 
-  if (layout.counterOnly) {
-    const local = sign.worldToLocal(pos.x, pos.y);
-    if (Math.abs(local.x) < sign.w * 0.52 && Math.abs(local.y) < sign.h * 0.52) {
-      ev.preventDefault();
-      const dir = local.x >= 0 ? -1 : 1;
-      sign.vx += dir * 95;
-      sign.vy += 35;
-      sign.vAngle += (local.x / (sign.w * 0.5)) * 1.45;
-      audio.playSignBonk();
-    }
-    return;
-  }
-
   const heldPts = new Set();
   for (const gr of grabs.values()) heldPts.add(gr.e.p[gr.i]);
 
-  const hit = nearestPoint(pos.x, pos.y, isTouch, heldPts);
-  if (!hit) return;
+  // 1. Check sign-cleaning penguins perched on/peeking over the sign BEFORE the sign itself!
+  let hit = !layout.counterOnly ? nearestSignPenguinPoint(pos.x, pos.y, isTouch, heldPts) : null;
+  if (hit) {
+    const idx = sharedSignPenguins.indexOf(hit.e);
+    if (idx !== -1) sharedSignPenguins.splice(idx, 1);
+    activeState.actors.push(hit.e);
+    penguinSpawnCooldown = Math.max(penguinSpawnCooldown, 5.0);
+  }
+
+  // 2. Otherwise check the centerpiece "CHRISTMAS RECKONING" sign (it renders in front of the room!)
+  if (!hit) {
+    const signMargin = layout.counterOnly ? 8 : (isTouch ? 8 : 0);
+    if (sign.containsWorldPoint(pos.x, pos.y, signMargin)) {
+      ev.preventDefault();
+      try {
+        canvas.setPointerCapture(ev.pointerId);
+      } catch {}
+
+      const local = sign.worldToLocal(pos.x, pos.y);
+      const now = performance.now();
+      sign.reeling = false;
+      signGrabs.set(ev.pointerId, {
+        lx: clamp(local.x, -sign.w * 0.5, sign.w * 0.5),
+        ly: clamp(local.y, -sign.h * 0.5, sign.h * 0.5),
+        tx: pos.x,
+        ty: pos.y,
+        downX: pos.x,
+        downY: pos.y,
+        lastScrX: pos.x,
+        lastScrY: pos.y,
+        lastTime: now,
+        downTime: now,
+        scrVx: 0,
+        scrVy: 0,
+        moved: false,
+      });
+      audio.playSignGrab();
+
+      canvas.classList.remove('can-grab');
+      canvas.classList.add('grabbing');
+
+      if (!hasEverGrabbed) {
+        hasEverGrabbed = true;
+        hintEl.classList.add('hidden');
+      }
+      return;
+    }
+
+    if (layout.counterOnly) {
+      return;
+    }
+
+    // 3. Finally check actors in the 3D room
+    hit = nearestPoint(pos.x, pos.y, isTouch, heldPts);
+    if (!hit) return;
+  }
 
   ev.preventDefault();
   try {
@@ -520,6 +711,26 @@ function updatePointerFloor(pos) {
 function onPointerMove(ev) {
   const pos = clientToWorld(ev.clientX, ev.clientY);
   updatePointerFloor(pos);
+  const sgr = signGrabs.get(ev.pointerId);
+  if (sgr) {
+    ev.preventDefault();
+    const now = performance.now();
+    const dtSec = Math.max(0.008, (now - sgr.lastTime) * 0.001);
+    const instVx = (pos.x - sgr.lastScrX) / dtSec;
+    const instVy = (pos.y - sgr.lastScrY) / dtSec;
+    sgr.scrVx = sgr.scrVx * 0.35 + instVx * 0.65;
+    sgr.scrVy = sgr.scrVy * 0.35 + instVy * 0.65;
+    sgr.lastScrX = pos.x;
+    sgr.lastScrY = pos.y;
+    sgr.lastTime = now;
+    sgr.tx = pos.x;
+    sgr.ty = pos.y;
+    if (!sgr.moved && Math.hypot(pos.x - sgr.downX, pos.y - sgr.downY) > 6) {
+      sgr.moved = true;
+    }
+    return;
+  }
+
   const gr = grabs.get(ev.pointerId);
   if (gr) {
     ev.preventDefault();
@@ -540,16 +751,18 @@ function onPointerMove(ev) {
     return;
   }
 
-  if (ev.pointerType !== 'touch' && grabs.size === 0) {
-    if (activeState.layout.counterOnly) {
-      const { sign } = activeState;
-      const local = sign.worldToLocal(pos.x, pos.y);
-      const onSign = Math.abs(local.x) < sign.w * 0.52 && Math.abs(local.y) < sign.h * 0.52;
+  if (ev.pointerType !== 'touch' && grabs.size === 0 && signGrabs.size === 0) {
+    const { sign, layout } = activeState;
+    const onSign = sign.containsWorldPoint(pos.x, pos.y, layout.counterOnly ? 8 : 0);
+    if (layout.counterOnly) {
       canvas.classList.toggle('can-grab', onSign);
       return;
     }
-    const hover = nearestPoint(pos.x, pos.y, false);
-    canvas.classList.toggle('can-grab', Boolean(hover));
+    const hover =
+      Boolean(nearestSignPenguinPoint(pos.x, pos.y, false)) ||
+      onSign ||
+      Boolean(nearestPoint(pos.x, pos.y, false));
+    canvas.classList.toggle('can-grab', hover);
   }
 }
 
@@ -622,7 +835,33 @@ function releaseGrab(pointerId) {
     }
   }
 
-  if (grabs.size === 0) {
+  if (grabs.size === 0 && signGrabs.size === 0) {
+    canvas.classList.remove('grabbing');
+  }
+}
+
+function releaseSignGrab(pointerId) {
+  const sgr = signGrabs.get(pointerId);
+  if (!sgr) return;
+  signGrabs.delete(pointerId);
+
+  const sign = sharedSign;
+  const now = performance.now();
+  if (!sgr.moved && (now - sgr.downTime) < 260) {
+    // Quick click/tap gives the hanging sign a fun hollow wooden bonk!
+    const dir = sgr.lx >= 0 ? -1 : 1;
+    sign.applyImpulseAt(sgr.downX, sgr.downY, dir * 120, 90);
+    audio.playSignBonk(0.85);
+  } else if (signGrabs.size === 0 && (now - sgr.lastTime) < 95) {
+    const flickSpd = Math.hypot(sgr.scrVx, sgr.scrVy);
+    if (flickSpd > 140) {
+      const wp = sign.localToWorld(sgr.lx, sgr.ly);
+      const scale = clamp(flickSpd, 140, 1800) / flickSpd;
+      sign.applyImpulseAt(wp.x, wp.y, sgr.scrVx * scale * 0.16, sgr.scrVy * scale * 0.16);
+    }
+  }
+
+  if (grabs.size === 0 && signGrabs.size === 0) {
     canvas.classList.remove('grabbing');
   }
 }
@@ -631,9 +870,15 @@ function releaseAllGrabs() {
   for (const id of Array.from(grabs.keys())) {
     releaseGrab(id);
   }
+  for (const id of Array.from(signGrabs.keys())) {
+    releaseSignGrab(id);
+  }
 }
 
 function onPointerUp(ev) {
+  if (signGrabs.has(ev.pointerId)) {
+    releaseSignGrab(ev.pointerId);
+  }
   if (grabs.has(ev.pointerId)) {
     releaseGrab(ev.pointerId);
   }
@@ -741,7 +986,7 @@ function getEnv(st, isActive) {
 }
 
 function substep(st, env, isActive) {
-  if (isActive) sharedSign.update(SUB);
+  if (isActive) sharedSign.update(SUB, signGrabs, handleSignEvent);
   if (st.layout.counterOnly) return;
 
   const { fx, actors } = st;
@@ -774,6 +1019,7 @@ function substep(st, env, isActive) {
   }
 
   collideActors();
+  if (isActive) collideSignWithActors();
 }
 
 // Advance one scene's whole world by dt (identical for the visible scene and background scenes,
@@ -905,8 +1151,19 @@ function render(time, st = activeState, c = ctx, scale = dpr * viewScale) {
     item.draw(c);
   }
 
-  // 4. Centerpiece swinging countdown sign
+  // 4. Centerpiece swinging countdown sign + Sign-Cleaning Penguins peeking behind & scrubbing in front!
+  const drawSignPenguins = st === activeState && sharedSignPenguins.length > 0;
+  if (drawSignPenguins) {
+    for (const p of sharedSignPenguins) {
+      if (p.behindSign) p.render(c, layout.iso, time);
+    }
+  }
   scene.renderCountdownSign(c, sign, layout.ceilingY, fx.signCanvas, time);
+  if (drawSignPenguins) {
+    for (const p of sharedSignPenguins) {
+      if (!p.behindSign) p.render(c, layout.iso, time);
+    }
+  }
 
   // 5. Dynamic 3D particles & comic popups/speech bubbles
   fx.renderParticles(c, layout.iso, 'front');
@@ -962,6 +1219,86 @@ audio.prewarm();
 let lastMs = performance.now();
 let acc = 0;
 
+function isAnySceneChaotic() {
+  if (grabs.size > 0 || signGrabs.size > 0) return true;
+  if (
+    sharedSign.intactRopeCount < 2 ||
+    sharedSign.reeling ||
+    Math.hypot(sharedSign.vx, sharedSign.vy) > 35 ||
+    Math.abs(sharedSign.vAngle) > 0.25
+  ) {
+    return true;
+  }
+  for (const st of sceneStates.values()) {
+    if (st.threat > 0.5) return true;
+    for (const e of st.actors) {
+      if (!e.alive) continue;
+      if (e.onFire || e.shockTimer > 0 || e.inChimney || e.inOven) {
+        return true;
+      }
+      if (e.state === 'rag') {
+        const pt = e.p[2];
+        const spd = Math.hypot((pt.x - pt.px) / SUB, (pt.y - pt.py) / SUB, (pt.z - pt.pz) / SUB);
+        if (spd > 95) return true;
+      }
+    }
+  }
+  return false;
+}
+
+function updateSignPenguins(dt, t) {
+  if (!activeState || !activeState.layout || viewportCounterOnly) {
+    sharedSignPenguins.length = 0;
+    return;
+  }
+  const { layout, fx } = activeState;
+  const chaosNow = isAnySceneChaotic();
+  if (penguinSpawnCooldown > 0) penguinSpawnCooldown = Math.max(0, penguinSpawnCooldown - dt);
+
+  const signMesses = sharedSignSurface.messes;
+  if (chaosNow) {
+    globalCalmTimer = 0;
+  } else if (signMesses.length > 0) {
+    globalCalmTimer += dt;
+    const desired = signMesses.length >= 3 ? 2 : 1;
+    if (globalCalmTimer >= 5.0 && penguinSpawnCooldown <= 0 && sharedSignPenguins.length < desired) {
+      const halfW = sharedSign.w * 0.5;
+      const halfH = sharedSign.h * 0.5;
+      // Pick left or right side nearest a dirty spot (and alternate sides when spawning a 2nd penguin!)
+      const targetMess = signMesses[sharedSignPenguins.length % signMesses.length];
+      let side = (targetMess.x - halfW) >= 0 ? 1 : -1;
+      if (sharedSignPenguins.some((other) => other.signSide === side)) {
+        side = -side;
+      }
+      const spawnLy = clamp(targetMess.y - halfH, -halfH + 30, halfH - 34);
+      const p = new Penguin(260, 260, {
+        onSign: true,
+        signSide: side,
+        signLx: side * (halfW - 28),
+        signLy: spawnLy,
+      });
+      p.syncSignPose(sharedSign, layout.iso, t);
+      sharedSignPenguins.push(p);
+      penguinSpawnCooldown = 1.4;
+    }
+  } else {
+    globalCalmTimer = 0;
+  }
+
+  const retreatChaos = grabs.size > 0 || activeState.threat > 1.8;
+  for (let i = sharedSignPenguins.length - 1; i >= 0; i--) {
+    const p = sharedSignPenguins[i];
+    const res = p.updateOnSign(dt, t, sharedSign, layout.iso, fx, audio, sharedSignPenguins, retreatChaos);
+    if (res === 'detach') {
+      sharedSignPenguins.splice(i, 1);
+      activeState.actors.push(p);
+      penguinSpawnCooldown = Math.max(penguinSpawnCooldown, 4.5);
+    } else if (res === 'done') {
+      sharedSignPenguins.splice(i, 1);
+    }
+  }
+}
+
 function frame(ms) {
   const t = ms * 0.001;
   const dt = Math.min(0.05, Math.max(0, (ms - lastMs) * 0.001));
@@ -981,6 +1318,8 @@ function frame(ms) {
   simState = activeState;
   sfx = audio;
 
+  updateSignPenguins(dt, t);
+
   render(t);
   warmHiddenScenes(t);
   requestAnimationFrame(frame);
@@ -992,6 +1331,36 @@ requestAnimationFrame(frame);
 window.__WORKSHOP__ = {
   setScene: (id) => switchScene(id),
   getScenes: () => SCENE_CATALOG.map((s) => ({ id: s.id, name: s.name })),
+  // Helper for automated tests to fast-forward calm idle time across scenes
+  fastForwardCalm: (seconds = 6.0) => {
+    for (const st of sceneStates.values()) {
+      st.threat = 0;
+      st.scares.length = 0;
+      if (st.scene.hayFire) {
+        for (const k of Object.keys(st.scene.hayFire)) st.scene.hayFire[k] = 0;
+      }
+      for (const e of st.actors) {
+        if (!e.alive) continue;
+        e.onFire = false;
+        e.shockTimer = 0;
+        e.fear = 0;
+        e.hp = Math.max(e.hp, e.maxHp);
+        for (const pt of e.p) pt.bleedTimer = 0;
+        if (e.state === 'rag' && e.held === 0) {
+          e.state = 'walk';
+          e.x = 260; e.y = 260;
+          for (const pt of e.p) { pt.x = pt.px = 260; pt.y = pt.py = 260; pt.z = pt.pz = 20; pt.pin = false; pt.impaledOn = null; }
+          e.hasImpaledPoint = false;
+        }
+      }
+    }
+    sharedSign.vx = 0; sharedSign.vy = 0; sharedSign.vAngle = 0;
+    sharedSign.dx = 0; sharedSign.dy = 0; sharedSign.angle = 0;
+    for (const r of sharedSign.ropes) { r.intact = true; r.strain = 0; r.visualStress = 0; }
+    sharedSign.reeling = false;
+    penguinSpawnCooldown = 0;
+    globalCalmTimer += seconds;
+  },
   // Lightweight per-scene summary (including scenes simulating off-screen)
   getSceneSummaries: () => Array.from(sceneStates.values()).map((st) => ({
     id: st.id,
@@ -1011,7 +1380,7 @@ window.__WORKSHOP__ = {
       return {
         id: e.id,
         species: e.species,
-        name: e.reindeerName || e.cookieName || e.palette?.name,
+        name: e.reindeerName || e.cookieName || e.penguinName || e.palette?.name,
         isRudolph: Boolean(e.isRudolph),
         isChef: Boolean(e.isChef),
         bakedHard: Boolean(e.bakedHard),
@@ -1048,6 +1417,22 @@ window.__WORKSHOP__ = {
     const elfActors = mappedActors.filter((a) => a.species === 'elf');
     const reindeerActors = mappedActors.filter((a) => a.species === 'reindeer');
     const gingerbreadActors = mappedActors.filter((a) => a.species === 'gingerbread');
+    const penguinActors = mappedActors.filter((a) => a.species === 'penguin');
+    const mappedSignPenguins = sharedSignPenguins.map((p) => {
+      const hs = isoToScreen(layout.iso, p.head.x, p.head.y, p.head.z);
+      const cs = isoToScreen(layout.iso, p.centerX, p.centerY, p.centerZ);
+      return {
+        id: p.id,
+        name: p.penguinName,
+        signMode: p.signMode,
+        behindSign: p.behindSign,
+        isScrubbing: p.isScrubbing,
+        x: Math.round(cs.sx),
+        y: Math.round(cs.sy),
+        headX: Math.round(hs.sx),
+        headY: Math.round(hs.sy),
+      };
+    });
     return {
       sceneId: id,
       sceneName: scene.name,
@@ -1063,19 +1448,31 @@ window.__WORKSHOP__ = {
       elfCount: elfActors.length,
       reindeerCount: reindeerActors.length,
       gingerbreadCount: gingerbreadActors.length,
+      penguinCount: penguinActors.length,
+      signPenguinCount: sharedSignPenguins.length,
+      signMessCount: sharedSignSurface.messes.length,
+      globalCalmTimer: Number(globalCalmTimer.toFixed(2)),
       aliveCount: actors.filter((e) => e.alive).length,
       casualties: scene.casualties,
       workshopThreat: Number(threat.toFixed(2)),
       messCount: fx.messes.length,
       grabCount: grabs.size,
+      signGrabCount: signGrabs.size,
       particleCount: fx.particles.length,
       popupCount: fx.popups.length,
       signAngle: sign.angle,
       signDx: sign.dx,
+      signDy: sign.dy,
+      signCx: sign.cx,
+      signCy: sign.cy,
       signVx: sign.vx,
+      signVy: sign.vy,
       signVAngle: sign.vAngle,
+      signRopesIntact: sign.intactRopeCount,
+      signReeling: sign.reeling,
       signShared: sharedSignSurface.canvas === fx.signCanvas,
       layout,
+      signPenguins: mappedSignPenguins,
       actors: mappedActors,
       elves: mappedActors, // kept for backward compatibility with existing workshop tests
     };

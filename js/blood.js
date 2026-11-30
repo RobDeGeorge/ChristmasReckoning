@@ -58,12 +58,14 @@ export class EffectsManager {
     // Persistent splatter canvas clipped to the swinging countdown sign (optionally shared across all scenes!)
     if (opts.sharedSignSurface) {
       this.signSurface = opts.sharedSignSurface;
+      if (!this.signSurface.messes) this.signSurface.messes = [];
+      if (!this.signSurface.nextMessId) this.signSurface.nextMessId = 1;
       this.sharedSign = true;
     } else {
       const sc = document.createElement('canvas');
       sc.width = Math.ceil(signW);
       sc.height = Math.ceil(signH);
-      this.signSurface = { canvas: sc, ctx: sc.getContext('2d'), w: signW, h: signH };
+      this.signSurface = { canvas: sc, ctx: sc.getContext('2d'), w: signW, h: signH, messes: [], nextMessId: 1 };
       this.sharedSign = false;
     }
 
@@ -92,6 +94,10 @@ export class EffectsManager {
 
   get signCtx() {
     return this.signSurface.ctx;
+  }
+
+  get signMesses() {
+    return this.signSurface.messes;
   }
 
   resize(newW, newH, signW = this.signW, signH = this.signH) {
@@ -125,7 +131,87 @@ export class EffectsManager {
     this.drips.length = 0;
     this.popups.length = 0;
     this.messes.length = 0;
+    this.signSurface.messes.length = 0;
     this.screenShake = 0;
+  }
+
+  // Record/cluster blood splatters on the shared countdown sign so Sign-Cleaning Penguins can scrub them!
+  _recordSignMess(x, y, radius = 14) {
+    const messes = this.signSurface.messes;
+    const mergeDist = 56;
+    for (const m of messes) {
+      if (Math.hypot(m.x - x, m.y - y) < mergeDist) {
+        m.x = m.x * 0.7 + x * 0.3;
+        m.y = m.y * 0.7 + y * 0.3;
+        m.radius = Math.min(48, Math.max(m.radius, radius) + 3.0);
+        m.cleaned = Math.max(0, m.cleaned - 0.25);
+        return;
+      }
+    }
+    if (messes.length >= 10) {
+      let nearest = messes[0];
+      let bestD = Infinity;
+      for (const m of messes) {
+        const d = Math.hypot(m.x - x, m.y - y);
+        if (d < bestD) { bestD = d; nearest = m; }
+      }
+      nearest.radius = Math.min(54, nearest.radius + 5);
+      nearest.cleaned = 0;
+      return;
+    }
+    messes.push({
+      id: this.signSurface.nextMessId++,
+      target: 'sign',
+      x,
+      y,
+      radius: Math.max(16, Math.min(44, radius * 1.4)),
+      cleaned: 0,
+    });
+  }
+
+  // Gradually scrub a tracked blood stain off the shared countdown sign (used by Sign-Cleaning Penguins!)
+  scrubSignMess(messId, stepAmount = 0.28) {
+    const messes = this.signSurface.messes;
+    const idx = messes.findIndex((m) => m.id === messId);
+    if (idx === -1) return true;
+    const m = messes[idx];
+    m.cleaned = Math.min(1, m.cleaned + stepAmount);
+
+    const ctx = this.signCtx;
+    const wipeR = Math.max(46, m.radius * (2.2 + m.cleaned * 0.9));
+    const ox = m.x + rand(-8, 8);
+    const oy = m.y + rand(-8, 8);
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-out';
+    const grad = ctx.createRadialGradient(ox, oy, wipeR * 0.22, ox, oy, wipeR);
+    grad.addColorStop(0, m.cleaned >= 0.95 ? 'rgba(0,0,0,1)' : 'rgba(0,0,0,0.74)');
+    grad.addColorStop(0.7, 'rgba(0,0,0,0.45)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(ox, oy, wipeR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    for (let i = this.drips.length - 1; i >= 0; i--) {
+      const d = this.drips[i];
+      if (d.target === 'sign' && Math.hypot(d.x - m.x, d.y - m.y) < wipeR) {
+        this.drips.splice(i, 1);
+      }
+    }
+
+    if (m.cleaned >= 1) {
+      messes.splice(idx, 1);
+      if (messes.length === 0) {
+        this.signCtx.clearRect(0, 0, this.signCanvas.width, this.signCanvas.height);
+        for (let i = this.drips.length - 1; i >= 0; i--) {
+          if (this.drips[i].target === 'sign') this.drips.splice(i, 1);
+        }
+      }
+      return true;
+    }
+    return false;
   }
 
   // Record/cluster a persistent blood or scorch mess so calm elves can walk over and mop it up!
@@ -495,9 +581,7 @@ export class EffectsManager {
     const cx = localX + this.signW * 0.5;
     const cy = localY + this.signH * 0.5;
     this._drawSplat(this.signCtx, cx, cy, radius, vx, vy, 0.94, 1.0);
-    if (!this.sharedSign) {
-      this._recordMess('sign', cx, cy, radius);
-    }
+    this._recordSignMess(cx, cy, radius);
     if (radius > 5 && this.drips.length < 110) {
       this.drips.push({
         target: 'sign',
@@ -967,6 +1051,31 @@ export class EffectsManager {
   }
 
   // Cheerful iridescent soap bubbles floating up while elves mop up the workshop!
+  // Tumbling black & white penguin feathers on impacts/tears
+  burstFeathers3D(rx, ry, rz, count = 8, baseVx = 0, baseVy = 0, baseVz = 140) {
+    const cols = ['#242f3d', '#334254', '#fffdf6', '#eef4fa'];
+    for (let i = 0; i < count && this.particles.length < 540; i++) {
+      const a = rand(0, Math.PI * 2);
+      const spd = rand(40, 185);
+      this.particles.push({
+        type: 'feather',
+        x: rx + rand(-8, 8),
+        y: ry + rand(-8, 8),
+        z: Math.max(4, rz + rand(-4, 8)),
+        vx: baseVx * 0.45 + Math.cos(a) * spd,
+        vy: baseVy * 0.45 + Math.sin(a) * spd,
+        vz: baseVz + rand(20, 140),
+        r: rand(3.5, 5.6),
+        rot: rand(0, Math.PI * 2),
+        vrot: rand(-10, 10),
+        life: rand(0.55, 1.15),
+        maxLife: 1.15,
+        color: pick(cols),
+        gravity: 340,
+      });
+    }
+  }
+
   emitSoapBubbles3D(rx, ry, rz, count = 4) {
     const cols = ['#dff7ff', '#b8eeff', '#ffffff', '#c8f4ff'];
     for (let i = 0; i < count && this.particles.length < 540; i++) {
@@ -1091,8 +1200,8 @@ export class EffectsManager {
 
       if (p.type === 'blood') {
         const scr = isoToScreen(iso, p.x, p.y, p.z);
-        // Splat onto swinging countdown sign if flying high
-        if (sign && p.z > 100) {
+        // Splat onto swinging/ragdoll countdown sign if flying high (or anytime sign is pulled down low!)
+        if (sign && (p.z > 100 || (sign.isLowOrDetached && sign.isLowOrDetached()))) {
           const local = sign.worldToLocal(scr.sx, scr.sy);
           if (Math.abs(local.x) < sign.w * 0.5 && Math.abs(local.y) < sign.h * 0.5 && Math.random() < 0.28) {
             this.splatSign(local.x, local.y, p.r * 1.15, p.vx * 0.3, -p.vz * 0.3);
@@ -1171,12 +1280,12 @@ export class EffectsManager {
           this.particles.splice(i, 1);
           continue;
         }
-      } else if (p.type === 'glass' || p.type === 'straw' || p.type === 'crumb' || p.type === 'marshmallow') {
+      } else if (p.type === 'glass' || p.type === 'straw' || p.type === 'crumb' || p.type === 'marshmallow' || p.type === 'feather') {
         p.rot += p.vrot * dt;
-        // Bounce shards / crumbs / flutter straw lightly off interior floorboards
+        // Bounce shards / crumbs / flutter straw & feathers lightly off interior floorboards
         if (p.z <= 1 && p.x >= 0 && p.x <= iso.roomW && p.y >= 0 && p.y <= iso.roomD && p.vz < 0) {
           p.z = 1;
-          p.vz = -p.vz * (p.type === 'straw' ? 0.18 : 0.32);
+          p.vz = -p.vz * (p.type === 'straw' || p.type === 'feather' ? 0.16 : 0.32);
           p.vx *= 0.68;
           p.vy *= 0.68;
           p.vrot *= 0.6;
@@ -1341,6 +1450,16 @@ export class EffectsManager {
         ctx.lineWidth = 1.2;
         ctx.beginPath();
         ctx.roundRect(-p.r, -1.7, p.r * 2, 3.4, 1.5);
+        ctx.fill();
+        ctx.stroke();
+      } else if (p.type === 'feather') {
+        ctx.translate(scr.sx, scr.sy);
+        ctx.rotate(p.rot);
+        ctx.fillStyle = p.color;
+        ctx.strokeStyle = '#2a1710';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, p.r * 1.15, p.r * 0.48, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
       } else if (p.type === 'craft') {
