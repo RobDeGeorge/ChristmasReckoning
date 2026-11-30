@@ -279,6 +279,13 @@ export class RagdollActor {
   // Every point still physically joined to ptIndex. A severed bone keeps its far half tied to
   // the new stump point, so a torn-off head or limb forms its own piece, separate from the body.
   _pieceOf(ptIndex) {
+    // Pieces only change when something is severed, so cache them until the next cut.
+    if (this._pieceCacheCuts !== this.bleed || !this._pieceCache) {
+      this._pieceCache = new Map();
+      this._pieceCacheCuts = this.bleed;
+    }
+    const cached = this._pieceCache.get(ptIndex);
+    if (cached) return cached;
     const seen = new Set([ptIndex]);
     let changed = true;
     while (changed) {
@@ -291,6 +298,7 @@ export class RagdollActor {
         changed = true;
       }
     }
+    for (const i of seen) this._pieceCache.set(i, seen);
     return seen;
   }
 

@@ -151,13 +151,31 @@ async function drag(x1, y1, x2, y2, steps = 10, delay = 15) {
   await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x2, y: y2, button: 'left', clickCount: 1 });
 }
 
-async function waitFor(predicate, timeoutMs = 1800, intervalMs = 45) {
+// The drag most recently performed by grabElfAndDrag, so waitFor can repeat it. The physics runs
+// in real time, and on a slow CI runner one drag-and-hold does not always carry the actor into
+// the hazard, so a wait that times out re-drags (holding longer) before giving up.
+let lastDrag = null;
+
+async function pollFor(predicate, timeoutMs, intervalMs) {
   const deadline = Date.now() + timeoutMs;
   let last = null;
   while (Date.now() < deadline) {
     last = await evalJS('window.__WORKSHOP__.getState()');
     if (predicate(last)) return last;
     await sleep(intervalMs);
+  }
+  return last;
+}
+
+async function waitFor(predicate, timeoutMs = 1800, intervalMs = 45) {
+  const drag = lastDrag;
+  lastDrag = null;
+  let last = await pollFor(predicate, timeoutMs, intervalMs);
+  for (let retry = 1; retry <= 2 && drag && !predicate(last); retry++) {
+    console.warn(`smoke: drag did not land, retry ${retry}`);
+    await grabElfAndDrag(drag.pickElf, drag.targetX, drag.targetY, { ...drag.opts, holdMs: (drag.opts.holdMs ?? 0) + retry * 150 });
+    lastDrag = null;
+    last = await pollFor(predicate, timeoutMs, intervalMs);
   }
   return last;
 }
@@ -204,6 +222,9 @@ async function grabElfAndDrag(pickElf, targetX, targetY, opts = {}) {
   if (holdMs > 0) await sleep(holdMs);
   if (release) {
     await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: targetX, y: targetY, button: 'left', clickCount: 1 });
+    lastDrag = { pickElf, targetX, targetY, opts };
+  } else {
+    lastDrag = null;
   }
 }
 
@@ -459,19 +480,13 @@ try {
   // Test Motorized Dough Sheeter / Rolling Pin (flatten actor paper-thin!)
   const roller = bk0.layout.roller;
   const rollerScr = isoProj(bk0.layout.iso, roller.centerX, roller.centerY, roller.rollerZ);
-  // Retried: on a slow CI runner the held actor can still be swinging toward the rollers when
-  // the first hold ends, so one drag is not always enough.
-  let bkRoll = null;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    await grabElfAndDrag(
-      (s) => s.actors.find((a) => a.alive && !a.inOven && a.overFloor) || s.actors[0],
-      rollerScr.sx * bsc,
-      rollerScr.sy * bsc,
-      { holdMs: 90 + attempt * 120 }
-    );
-    bkRoll = await waitFor((s) => s.rollerFlash > 0 || s.actors.some((a) => a.crushedFlat), 1600);
-    if (bkRoll.rollerFlash > 0 || bkRoll.actors.some((a) => a.crushedFlat)) break;
-  }
+  await grabElfAndDrag(
+    (s) => s.actors.find((a) => a.alive && !a.inOven && a.overFloor) || s.actors[0],
+    rollerScr.sx * bsc,
+    rollerScr.sy * bsc,
+    { holdMs: 90 }
+  );
+  const bkRoll = await waitFor((s) => s.rollerFlash > 0 || s.actors.some((a) => a.crushedFlat), 1600);
   assert(bkRoll.rollerFlash > 0 || bkRoll.actors.some((a) => a.crushedFlat), 'expected Dough Sheeter to flatten actor');
   await shot('bakery-roller');
 
