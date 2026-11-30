@@ -319,16 +319,24 @@ try {
   // Lift an elf out into the 2.5D Isometric Void (open front-right cutaway edge) and drop them!
   const voidTargetX = 980;
   const voidTargetY = 630;
-  await grabElfAndDrag(
-    (s) => s.elves.find((e) => e.alive && !e.impaled && e.overFloor && e.y > 300) ||
-      s.elves.find((e) => e.alive && !e.impaled && e.overFloor) ||
-      s.elves.find((e) => !e.impaled && e.overFloor) ||
-      s.elves[0],
-    voidTargetX,
-    voidTargetY,
-    { steps: 10, delay: 18, release: false }
-  );
-  const sVoidHeld = await waitFor((s) => s.elves.some((e) => !e.overFloor), 1800);
+  // The grab can land on a limb that then tears off, or the body can snag on the toy crate on
+  // the way out, leaving the hip over the floor; let go and try again a couple of times.
+  let sVoidHeld = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await grabElfAndDrag(
+      (s) => s.elves.find((e) => e.alive && !e.impaled && e.overFloor && e.y > 300) ||
+        s.elves.find((e) => e.alive && !e.impaled && e.overFloor) ||
+        s.elves.find((e) => !e.impaled && e.overFloor) ||
+        s.elves[0],
+      voidTargetX,
+      voidTargetY,
+      { steps: 10, delay: 18, release: false }
+    );
+    sVoidHeld = await waitFor((s) => s.elves.some((e) => !e.overFloor), 1800);
+    if (sVoidHeld.elves.some((e) => !e.overFloor)) break;
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: voidTargetX, y: voidTargetY, button: 'left', clickCount: 1 });
+    await sleep(400);
+  }
   assert(sVoidHeld.elves.some((e) => !e.overFloor), 'expected elf to be lifted out into the 2.5D isometric void');
   await shot('desktop-void-lift');
   await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: voidTargetX, y: voidTargetY, button: 'left', clickCount: 1 });
@@ -510,6 +518,70 @@ try {
   assert(bkSpawn.doorOpen > 0.1 || bkSpawn.gingerbreadCount > prevGb, 'expected pantry door to open and spawn a gingerbread man');
   await shot('bakery-action');
 
+  // 1c-2. Scene switcher from Bakery -> Nutcracker Guard Hall
+  await evalJS('document.getElementById("btn-scene").click()');
+  await sleep(700);
+  const gh0 = await evalJS('window.__WORKSHOP__.getState()');
+  assert(gh0.sceneId === 'guardhall', `expected scene switch to guardhall, got ${gh0.sceneId}`);
+  assert(gh0.nutcrackerCount === 5 && gh0.elfCount === 2, `expected 5 nutcrackers & 2 elves, got ${gh0.nutcrackerCount}/${gh0.elfCount}`);
+  await shot('guardhall-initial');
+  const gsc = gh0.viewScale;
+
+  // Test Giant Nutcracker statue (drop a soldier on the jaw tray -> CRACK!)
+  const statue = gh0.layout.statue;
+  const mouthScr = isoProj(gh0.layout.iso, statue.mouthX, statue.mouthY, statue.mouthZ);
+  await grabElfAndDrag(
+    (s) => s.actors.find((a) => a.species === 'nutcracker' && a.alive && a.overFloor) || s.actors[0],
+    mouthScr.sx * gsc,
+    mouthScr.sy * gsc,
+    { holdMs: 120 }
+  );
+  const ghChomp = await waitFor((s) => s.statueChomp > 0 || s.casualties > 0, 1600);
+  assert(ghChomp.statueChomp > 0 || ghChomp.casualties > 0, 'expected the Giant Nutcracker to chomp');
+  await shot('guardhall-statue');
+
+  // Test Candelabra + Toy Cannon: set a soldier alight at the candle, then drop him at the
+  // muzzle. A burning load lights its own fuse -> KABOOM! The fire can go out on the way
+  // across the room (leaving an unlit load that later slides out as a dud), so try a few rounds.
+  const candle = gh0.layout.candles[0];
+  const candleScr = isoProj(gh0.layout.iso, candle.x, candle.y, candle.flameZ);
+  const cannon = gh0.layout.cannon;
+  const muzScr = isoProj(gh0.layout.iso, cannon.muzzle.x, cannon.muzzle.y, cannon.z);
+  let ghShot = null;
+  let everLit = false;
+  for (let round = 0; round < 4; round++) {
+    await grabElfAndDrag(
+      (s) => s.actors.find((a) => a.species === 'nutcracker' && a.alive && !a.onFire && a.overFloor)
+        || s.actors.find((a) => !a.onFire && a.overFloor) || s.actors[0],
+      candleScr.sx * gsc,
+      candleScr.sy * gsc,
+      { holdMs: 140 }
+    );
+    const lit = await waitFor((s) => s.actors.some((a) => a.onFire), 1600);
+    if (!lit.actors.some((a) => a.onFire)) continue;
+    everLit = true;
+    await grabElfAndDrag(
+      (s) => s.actors.find((a) => a.onFire && a.overFloor) || s.actors.find((a) => a.onFire) || s.actors[0],
+      muzScr.sx * gsc,
+      muzScr.sy * gsc,
+      { holdMs: 80 }
+    );
+    lastDrag = null;
+    ghShot = await pollFor((s) => s.cannonShots > 0, 2400, 45);
+    if (ghShot.cannonShots > 0) break;
+    // Unlit load sitting in the barrel: wait for it to slide out before the next round
+    await pollFor((s) => !s.cannonLoaded, 9500, 120);
+  }
+  assert(everLit, 'expected the candelabra to set an actor alight');
+  assert(ghShot && ghShot.cannonShots > 0, 'expected the lit toy cannon to fire');
+  await shot('guardhall-cannon');
+
+  // Test More Guards button (door swings open & a fresh nutcracker reports for duty)
+  const prevGuards = ghShot.nutcrackerCount;
+  await evalJS('document.getElementById("btn-spawn").click()');
+  const ghSpawn = await waitFor((s) => s.doorOpen > 0.1 || s.nutcrackerCount > prevGuards, 1200);
+  assert(ghSpawn.doorOpen > 0.1 || ghSpawn.nutcrackerCount > prevGuards, 'expected the hall door to open and spawn a nutcracker');
+
   // 1d. Scenes persist AND keep simulating off-screen; AND the countdown sign (physics + blood canvas)
   // is shared across every scene!
   await evalJS('(() => { const st = window.__WORKSHOP__.getState(); document.getElementById("btn-scene").click(); })()');
@@ -683,7 +755,7 @@ try {
   await shot('mobile-bakery');
 
   assert(errors.length === 0, `Browser errors:\n${errors.join('\n')}`);
-  console.log('Smoke test passed (Workshop + Stables + Bakery, desktop + mobile, zero errors).');
+  console.log('Smoke test passed (Workshop + Stables + Bakery + Guard Hall, desktop + mobile, zero errors).');
 } finally {
   if (errors.length) console.error('Browser errors:\n' + errors.join('\n'));
   ws.close();

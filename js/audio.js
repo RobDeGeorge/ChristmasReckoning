@@ -344,6 +344,37 @@ export class WorkshopAudio {
     osc.stop(now + 0.15);
   }
 
+  // Deep parade bass drum: a pitched thump with a short skin rattle on top
+  playDrum(intensity = 1) {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+    const k = Math.max(0.4, Math.min(1.5, intensity));
+
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(128, now);
+    osc.frequency.exponentialRampToValueAtTime(46, now + 0.22);
+    g.gain.setValueAtTime(Math.min(0.5, 0.34 * k), now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.44);
+
+    const tap = this.ctx.createOscillator();
+    const tg = this.ctx.createGain();
+    tap.type = 'triangle';
+    tap.frequency.setValueAtTime(310, now);
+    tap.frequency.exponentialRampToValueAtTime(140, now + 0.05);
+    tg.gain.setValueAtTime(Math.min(0.2, 0.13 * k), now);
+    tg.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+    tap.connect(tg);
+    tg.connect(this.ctx.destination);
+    tap.start(now);
+    tap.stop(now + 0.08);
+  }
+
   // Tactile hollow wood clack + rope creak when grabbing the countdown sign
   playSignGrab() {
     if (!this._canPlaySfx()) return;
@@ -1303,11 +1334,33 @@ export class WorkshopAudio {
       79, 76, 74, 72, 71, 74, 76, 78,
       76, null, null, null, null, null, null, null,
     ];
+    // "Good King Wenceslas": a stately, march-like carol for the Guard Hall
+    const goodKingWenceslas = [
+      79, null, 79, null, 79, null, 81, null,
+      79, null, 79, null, 74, null, null, null,
+      76, null, 74, null, 76, null, 78, null,
+      79, null, null, null, 79, null, null, null,
+      79, null, 79, null, 79, null, 81, null,
+      79, null, 79, null, 74, null, null, null,
+      76, null, 74, null, 76, null, 78, null,
+      79, null, null, null, 79, null, null, null,
+      86, null, 84, null, 83, null, 81, null,
+      83, null, 81, null, 79, null, null, null,
+      76, null, 74, null, 76, null, 78, null,
+      79, null, null, null, 79, null, null, null,
+      74, null, 74, null, 76, null, 78, null,
+      79, null, 79, null, 81, null, null, null,
+      86, null, 84, null, 83, null, 81, null,
+      79, null, null, null, 84, null, null, null,
+      79, null, null, null, null, null, null, null,
+    ];
     const melody = this.musicTheme === 'stables'
       ? jingleBells
       : this.musicTheme === 'bakery'
         ? sugarPlumFairy
-        : deckTheHalls;
+        : this.musicTheme === 'guardhall'
+          ? goodKingWenceslas
+          : deckTheHalls;
     this.musicTimer = window.setInterval(() => {
       if (!this.musicEnabled) return;
       const note = melody[this.musicStep % melody.length];

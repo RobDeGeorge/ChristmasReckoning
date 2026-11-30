@@ -749,7 +749,7 @@ export class Reindeer extends RagdollActor {
     };
 
     // Ground shadow directly beneath center of reindeer
-    if (overFloor && Math.min(hip.z, chest.z) >= -8) {
+    if (overFloor && Math.min(hip.z, chest.z) >= -8 && !(this.inBasinT > 0)) {
       const midX = (hip.x + chest.x) * 0.5;
       const midY = (hip.y + chest.y) * 0.5;
       const midZ = (hip.z + chest.z) * 0.5;
@@ -821,23 +821,53 @@ export class Reindeer extends RagdollActor {
       inkFill(hoofCol, 2.0);
       ctx.restore();
     };
-    const makeLeg = (ti, isHind) => {
+    // `otherTi` is the same girdle's opposite leg. Shading and draw order are decided within
+    // each pair (front pair, hind pair), so there is always one front and one hind leg on the
+    // far side of the body and one of each on the near side, whichever way the deer faces.
+    const legDepth = (ti) => { const knee = P[S[ti].b]; return (knee.x + knee.y) - midDepth; };
+    // Body axis on the floor plane (rump -> chest) and the sideways direction across it.
+    // `away` runs from -1 (facing the camera) to +1 (seen straight from behind).
+    const spineX = chest.x - hip.x, spineY = chest.y - hip.y;
+    const spineLen = Math.hypot(spineX, spineY) || 1;
+    const fwdX = spineX / spineLen, fwdY = spineY / spineLen;
+    const sideX = -fwdY, sideY = fwdX;
+    const away = -(fwdX + fwdY) * Math.SQRT1_2;
+    // Where a leg leaves the body: half a hip (or shoulder) width out to the side it hangs on,
+    // so the pair straddles the body instead of both sprouting from its centre line.
+    const legRoot = (ti, isHind) => {
+      const thigh = S[ti];
+      const joint = scr[thigh.a];
+      if (thigh.cut || (isHind && S[1].cut && thigh.a !== 2)) return joint;
+      const jp = P[thigh.a], knee = P[thigh.b];
+      let side = (knee.x - jp.x) * sideX + (knee.y - jp.y) * sideY;
+      if (Math.abs(side) < 0.02 * this.L) side = (ti === 2 || ti === 6) ? -1 : 1;   // left legs are bones 2 and 6
+      const half = (isHind ? 0.066 : 0.052) * this.L * Math.sign(side);
+      return {
+        sx: joint.sx + (sideX - sideY) * half * iso.isoX,
+        sy: joint.sy + (sideX + sideY) * half * iso.isoY,
+      };
+    };
+    const makeLeg = (ti, otherTi, isHind) => {
       const thigh = S[ti], shin = S[ti + 1];
-      const knee = P[thigh.b];
-      const rel = (knee.x + knee.y) - midDepth;
-      const dark = clamp(0.5 - rel / (0.16 * this.L), 0, 1) * 0.34;
+      const rel = legDepth(ti);
+      const behindBy = legDepth(otherTi) - rel;                 // > 0 when this is the far leg of its pair
+      const isFar = behindBy > 0 || (behindBy === 0 && ti < otherTi);
+      const dark = clamp(behindBy / (0.12 * this.L), 0, 1) * 0.34;
       const col = tone(mixHex(pal.coat, INK, dark));
+      const root = legRoot(ti, isHind);
       const wTop = (isHind ? 11.5 : 10) * s;
       const wKnee = (isHind ? 6.6 : 6.2) * s;
       const wAnk = 4.6 * s;
       return {
         rel,
+        isFar,
+        root,
         thigh,
         isHind,
         draw: () => {
           taperPath(scr[shin.a], scr[shin.b], wKnee, wAnk); inkFill(col);
           drawHoof(shin);
-          taperPath(scr[thigh.a], scr[thigh.b], wTop, wKnee); inkFill(col);
+          taperPath(root, scr[thigh.b], wTop, wKnee); inkFill(col);
           if (!shin.cut) {
             // Hide the ink seam across the knee/hock joint
             const k = scr[thigh.b];
@@ -849,8 +879,17 @@ export class Reindeer extends RagdollActor {
         },
       };
     };
-    const legs = [makeLeg(2, false), makeLeg(4, false), makeLeg(6, true), makeLeg(8, true)]
-      .sort((a, b) => a.rel - b.rel);
+    const allLegs = [makeLeg(2, 4, false), makeLeg(4, 2, false), makeLeg(6, 8, true), makeLeg(8, 6, true)];
+    // legs[0..1] are drawn behind the torso, legs[2..3] in front of it.
+    //   Side-on:      the far front + far hind leg go behind, the near two in front.
+    //   From behind:  both front legs are hidden beyond the body, both hind legs are in front.
+    //   Head-on:      the reverse.
+    const REAR_VIEW = 0.55;
+    const byDepth = (a, b) => a.rel - b.rel;
+    let legs;
+    if (away > REAR_VIEW) legs = allLegs.slice(0, 2).sort(byDepth).concat(allLegs.slice(2).sort(byDepth));
+    else if (away < -REAR_VIEW) legs = allLegs.slice(2).sort(byDepth).concat(allLegs.slice(0, 2).sort(byDepth));
+    else legs = allLegs.filter((l) => l.isFar).sort(byDepth).concat(allLegs.filter((l) => !l.isFar).sort(byDepth));
 
     // Far-side pair behind the torso
     legs[0].draw();
@@ -945,11 +984,32 @@ export class Reindeer extends RagdollActor {
     for (const leg of [legs[2], legs[3]]) {
       leg.draw();
       if (leg.thigh.cut || (leg.isHind && S[1].cut)) continue;
-      const j = scr[leg.thigh.a];
+      const j = leg.root;
       ctx.fillStyle = coatCol;
       ctx.beginPath();
       ctx.ellipse(j.sx, j.sy + 1 * s, (leg.isHind ? 9.5 : 8.6) * s, (leg.isHind ? 9.5 : 8.8) * s, 0, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    // Seen from behind: round haunches over the tops of both hind legs, with the cream rump
+    // patch and the little tail sitting in the middle of them.
+    if (away > REAR_VIEW && !S[1].cut) {
+      const c = scr[2];
+      const rw = 17 * s, rh = 13.5 * s;
+      ctx.lineJoin = 'round';
+      ctx.beginPath(); ctx.ellipse(c.sx, c.sy, rw, rh, 0, -0.12 * Math.PI, 1.12 * Math.PI);
+      ctx.strokeStyle = INK; ctx.lineWidth = OUT * 2; ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(c.sx, c.sy, rw, rh, 0, 0, Math.PI * 2);
+      ctx.fillStyle = coatCol; ctx.fill();
+      ctx.fillStyle = creamCol;
+      ctx.beginPath(); ctx.ellipse(c.sx, c.sy + 2.2 * s, 8.6 * s, 8.4 * s, 0, 0, Math.PI * 2); ctx.fill();
+      const wag = Math.sin(time * (this.fear > 0 ? 22 : 5) + this.id) * (this.fear > 0 ? 2.4 : 1.2) * s;
+      ctx.beginPath();
+      ctx.moveTo(c.sx - 3.6 * s, c.sy - 6.5 * s);
+      ctx.quadraticCurveTo(c.sx - 4.4 * s + wag, c.sy + 1 * s, c.sx + wag, c.sy + 5.2 * s);
+      ctx.quadraticCurveTo(c.sx + 4.4 * s + wag, c.sy + 1 * s, c.sx + 3.6 * s, c.sy - 6.5 * s);
+      ctx.closePath();
+      inkFill(coatCol, 2.1);
     }
 
     for (const st of this.stumps) this._drawStump(ctx, scr[st.pi], 5.8 * s);

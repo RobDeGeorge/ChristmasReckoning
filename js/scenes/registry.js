@@ -4,6 +4,7 @@
 import { WorkshopScene } from './workshopScene.js';
 import { StablesScene } from './stablesScene.js';
 import { BakeryScene } from './bakeryScene.js';
+import { GuardHallScene } from './guardHallScene.js';
 
 export const SCENE_CATALOG = [
   {
@@ -23,6 +24,13 @@ export const SCENE_CATALOG = [
     name: "Mrs. Claus's Bakery",
     shortName: 'Bakery',
     create: () => new BakeryScene(),
+  },
+  {
+    id: 'guardhall',
+    name: 'Nutcracker Guard Hall',
+    shortName: 'Guard Hall',
+    tinyName: 'Hall',      // used on the scene button when the HUD is narrow
+    create: () => new GuardHallScene(),
   },
 ];
 

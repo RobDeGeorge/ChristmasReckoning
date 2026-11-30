@@ -390,38 +390,8 @@ export class BakeryScene extends BaseIsoScene {
       this.collidePointWithBox(actor, pt, i, flourSack, dt, iso, fx, audio, onDeath, { topRestitution: 0.14, topFriction: 0.72 });
     }
 
-    // Hollow Copper Hot Cocoa Vat: keep submerged points cleanly inside the basin walls so they never clip the front rim!
-    if (cocoaVat) {
-      const rim = 9;
-      const inBasinXY =
-        pt.x >= cocoaVat.x0 + rim && pt.x <= cocoaVat.x1 - rim &&
-        pt.y >= cocoaVat.y0 + rim && pt.y <= cocoaVat.y1 - rim;
-      if (inBasinXY && pt.z < cocoaVat.topZ + pt.r) {
-        if (pt.z < cocoaVat.floorZ + pt.r) {
-          pt.z = cocoaVat.floorZ + pt.r;
-          pt.pz = pt.z;
-        }
-        // Keep submerged body points strictly inside the inner copper walls
-        const minX = cocoaVat.x0 + rim + pt.r * 0.7;
-        const maxX = cocoaVat.x1 - rim - pt.r * 0.7;
-        const minY = cocoaVat.y0 + rim + pt.r * 0.7;
-        const maxY = cocoaVat.y1 - rim - pt.r * 0.7;
-        if (pt.z < cocoaVat.topZ - 2) {
-          pt.x = clamp(pt.x, minX, maxX);
-          pt.y = clamp(pt.y, minY, maxY);
-        }
-      } else {
-        const rimWalls = [
-          { x0: cocoaVat.x0, x1: cocoaVat.x1, y0: cocoaVat.y1 - rim, y1: cocoaVat.y1, topZ: cocoaVat.topZ },
-          { x0: cocoaVat.x1 - rim, x1: cocoaVat.x1, y0: cocoaVat.y0, y1: cocoaVat.y1, topZ: cocoaVat.topZ },
-          { x0: cocoaVat.x0, x1: cocoaVat.x0 + rim, y0: cocoaVat.y0, y1: cocoaVat.y1, topZ: cocoaVat.topZ },
-          { x0: cocoaVat.x0, x1: cocoaVat.x1, y0: cocoaVat.y0, y1: cocoaVat.y0 + rim, topZ: cocoaVat.topZ },
-        ];
-        for (const rw of rimWalls) {
-          this.collidePointWithBox(actor, pt, i, rw, dt, iso, fx, audio, onDeath);
-        }
-      }
-    }
+    // Hollow Copper Hot Cocoa Vat: solid walls that limbs drape over rather than pass through
+    if (cocoaVat) this.collideBasin(actor, pt, i, cocoaVat, 9, dt, iso, fx, audio, onDeath);
   }
 
   spawnInitialActors(layout) {
@@ -744,6 +714,7 @@ export class BakeryScene extends BaseIsoScene {
 
     // Wall Chalkboard Menu, Bunting & Copper Pan Rack on Back-Right & Back-Left walls
     this._drawWallBakeryDecor(ctx, iso);
+    this._drawBakeryChristmasDecor(ctx, iso, time);
 
     // Breakable Frosted Bakery Window on UPPER Back-Left wall (with scalloped awning!)
     for (const win of windows || this.windows) {
@@ -814,6 +785,16 @@ export class BakeryScene extends BaseIsoScene {
       ctx.beginPath(); ctx.roundRect(p.sx - 4.5, p.sy - 11, 9, 3.6, 1.5); ctx.fill(); ctx.stroke();
     }
     ctx.restore();
+  }
+
+  // Christmas trimmings, kept clear of the hanging countdown sign that covers the back corner:
+  // lights along the Back-Right wall, garland over the chalkboard, a wreath at the open end of
+  // the Back-Left wall and stockings hung from the spice shelf.
+  _drawBakeryChristmasDecor(ctx, iso, time) {
+    this._drawWallLights(ctx, iso, 'right', 228, 514, 205, time, { segs: 3, sag: 26, seed: 7 });
+    this._drawWallGarland(ctx, iso, 'right', 240, 346, 173, { swags: 2, sag: 5, bowSize: 0.7 });
+    this._drawFestiveWreath(ctx, iso, 'left', 490, 136, 19);
+    this._drawWallStockings(ctx, iso, 'left', [324, 358, 392], 127, time, ['#d9382e', '#3c9a4c', '#ff7096']);
   }
 
   _drawBakeryWindow(ctx, iso, win, time) {

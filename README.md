@@ -13,6 +13,12 @@
   - **Toy Crusher Press (`CRUSH!`)**: Drop or fling elves onto the hydraulic anvil bed in the top-right corner to arm and slam the heavy spring-loaded ram down for a comic `SQUISH!` / `SMUSH!`.
   - **High-Voltage Christmas Tree**: Shove elves into the corner tree's sketchy wiring for crackling lightning arcs, cartoon X-ray skeleton flashes, and `1000V!` electrocution.
   - **Breakable Windows & 2.5D Isometric Void**: Hurl elves straight through either frosted back window to shatter the glass into the starry night sky behind the workshop, or lift and dangle elves right off the cutaway edges into the surrounding 2.5D isometric void.
+- **Nutcracker Guard Hall** (`?scene=guardhall`): Wooden nutcracker soldiers march a patrol square in step and splinter instead of bleeding.
+  - **Giant Nutcracker statue**: Rest anything on the Colonel's jaw tray and the jaw slams shut with a `CRACK!!`.
+  - **Toy Cannon & Candelabra**: Stuff up to ten bodies (or torn-off parts) down the muzzle, then bring fire to the fuse: set someone alight at a candelabra and touch them to the breech, or just load something that is already burning. The whole barrel-load is blasted out in flames as one volley, losing limbs on the way and flattening anyone in front of the gun; the more bodies packed in, the bigger the bang. An unlit load slides back out after a few seconds. The cannon sits toward the back corner and fires diagonally across the whole hall.
+  - **Bass Drum**: Land something on the skin and every soldier still standing falls in around the drum and salutes.
+  - **Wood Lathe, Walnut Bin & Paint Vats**: The lathe shaves and snaps limbs, the walnut bin rattles, and a dunk in the red, green, blue, gold or purple vat repaints a soldier's uniform, an elf's tunic and hat, or a penguin's scarf and Santa hat.
+  - **A nutcracker is a tool**: Hold one by the body and his jaw cracks walnuts in the bin, or bites whoever his head is pressed against.
 - **Comic book flair & procedural Web Audio**: Head-tracking speech bubbles, punchy comic onomatopoeia (`BONK!`, `SPLAT!`, `CRUNCH!`, `WHAM!`, `RIP!`, `POP!`, `BZZZT!`, `CRISPY!`, `SKEWERED!`), persistent isometric floor/wall/sign blood splatters, a hidden-until-first-kill swinging **Workshop Incidents** counter, procedural sound effects, and an optional music-box *Deck the Halls* toggle.
 - **Desktop & mobile ready**: Responsive portrait and landscape phone layouts, generous touch targets, and **2-finger multi-touch** support so you can grab two limbs on a touchscreen and pull them apart.
 
@@ -49,20 +55,23 @@ js/
   main.js         Multi-scene 120 Hz loop, 2.5D grabbing, mass-weighted actor collisions
   physics.js      Isometric projection, 3D Verlet helpers, 2-bone IK & swinging sign
   blood.js        Persistent floor/wall/door/sign splatters, drips, 3D particles & comic popups
-  audio.js        Procedural Web Audio SFX & music-box Deck the Halls / Jingle Bells / Sugar Plum Fairy
+  audio.js        Procedural Web Audio SFX & music-box Deck the Halls / Jingle Bells / Sugar Plum Fairy / Good King Wenceslas
   countdown.js    Local Christmas countdown + ?now= preview override
   actors/
     ragdoll.js      Shared 3D Verlet ragdoll physics, tearing, severing & damage base class
     elf.js          Articulated humanoid elf (workshop, stablehand & chef), AI steering & cleanup
     reindeer.js     Quadruped ragdoll reindeer, 4-leg IK, tearable antlers & X-ray rendering
     gingerbread.js  Brittle-limb ragdoll gingerbread man, icing trim, gumdrops & oven hardening
+    penguin.js      Sign-cleaning penguins in Santa hats
+    nutcracker.js   Stiff wooden nutcracker soldier: patrol drill, salute, working jaw & splinters
   scenes/
     baseScene.js      Shared isometric framing, backdrop, countdown sign & casualty plaque
     workshopScene.js  Santa's Workshop diorama, hazards, stations & hiding spots
     stablesScene.js   Reindeer Stables diorama (icicles, hay bays, lantern, light poles & gate)
     bakeryScene.js    Mrs. Claus's Bakery diorama (brick oven, stand mixer, dough sheeter & cocoa vat)
-    registry.js       Pluggable North Pole scene catalog (?scene=stables, ?scene=bakery)
-tools/smoke.mjs   Zero-dependency headless Chrome smoke test (Workshop + Stables + Bakery, desktop + mobile)
+    guardHallScene.js Nutcracker Guard Hall diorama (giant statue, cannon, candelabra, drum, lathe, walnuts & paint vats)
+    registry.js       Pluggable North Pole scene catalog (?scene=stables, ?scene=bakery, ?scene=guardhall)
+tools/smoke.mjs   Zero-dependency headless Chrome smoke test (Workshop + Stables + Bakery + Guard Hall, desktop + mobile)
 .github/workflows/site.yml  CI smoke test and GitHub Pages deployment
 ```
 

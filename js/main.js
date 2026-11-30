@@ -152,7 +152,8 @@ function syncHudLabels() {
   if (!scenes.includes(scene)) scenes.push(scene);
 
   if (btnScene) {
-    setLabel(btnScene, nextSpec.shortName, SCENE_CATALOG.map((spec) => spec.shortName));
+    const sceneLabel = (spec) => (narrow && spec.tinyName) || spec.shortName;
+    setLabel(btnScene, sceneLabel(nextSpec), SCENE_CATALOG.map(sceneLabel));
     btnScene.title = `Visit ${nextSpec.name}`;
   }
   setLabel(
@@ -492,7 +493,7 @@ function collideSignWithActors() {
   const halfH = sharedSign.h * 0.5;
 
   for (const A of actors) {
-    if (A.state === 'rag' || A.alpha < 0.5 || A.inChimney || A.inOven) continue;
+    if (A.state === 'rag' || A.alpha < 0.5 || A.inChimney || A.inOven || A.inCannon) continue;
     let hitPt = null;
     let hitScr = null;
     let hitLocal = null;
@@ -558,7 +559,7 @@ function nearestPoint(wx, wy, isTouch = false, excludeSet = null) {
   let bestDist = isTouch ? Math.max(62, 44 / Math.max(0.35, viewScale)) : 38;
   const sorted = actors.slice().sort((a, b) => b.isoDepth - a.isoDepth);
   for (const e of sorted) {
-    if (e.alpha < 0.5 || e.inChimney || e.inOven) continue;
+    if (e.alpha < 0.5 || e.inChimney || e.inOven || e.inCannon) continue;
     for (let i = 0; i < e.p.length; i++) {
       if (excludeSet && excludeSet.has(e.p[i])) continue;
       const pt = e.p[i];
@@ -1132,7 +1133,7 @@ function render(time, st = activeState, c = ctx, scale = dpr * viewScale) {
 
   // 0b. Behind-room void actors & behind-room particles
   const behindActors = actors
-    .filter((e) => !e.inChimney && !e.inOven && e.isBehindRoom(layout.iso))
+    .filter((e) => !e.inChimney && !e.inOven && !e.inCannon && e.isBehindRoom(layout.iso))
     .sort((a, b) => a.isoDepth - b.isoDepth);
   for (const e of behindActors) {
     e.render(c, layout.iso, time);
@@ -1151,8 +1152,8 @@ function render(time, st = activeState, c = ctx, scale = dpr * viewScale) {
   // 3. Exact 3D AABB topological painter's sort for furniture/hazards + foreground actors
   const drawList = scene.getDepthRenderables(layout, time);
   for (const e of actors) {
-    if (e.inChimney || e.inOven || e.isBehindRoom(layout.iso)) continue;
-    const b = e.getBounds3D();
+    if (e.inChimney || e.inOven || e.inCannon || e.isBehindRoom(layout.iso)) continue;
+    const b = e.clampBoundsToBasin(e.getBounds3D());
     drawList.push({
       x0: b.x0, x1: b.x1,
       y0: b.y0, y1: b.y1,
@@ -1443,6 +1444,7 @@ window.__WORKSHOP__ = {
     const reindeerActors = mappedActors.filter((a) => a.species === 'reindeer');
     const gingerbreadActors = mappedActors.filter((a) => a.species === 'gingerbread');
     const penguinActors = mappedActors.filter((a) => a.species === 'penguin');
+    const nutcrackerActors = mappedActors.filter((a) => a.species === 'nutcracker');
     const mappedSignPenguins = sharedSignPenguins.map((p) => {
       const hs = isoToScreen(layout.iso, p.head.x, p.head.y, p.head.z);
       const cs = isoToScreen(layout.iso, p.centerX, p.centerY, p.centerZ);
@@ -1474,6 +1476,7 @@ window.__WORKSHOP__ = {
       reindeerCount: reindeerActors.length,
       gingerbreadCount: gingerbreadActors.length,
       penguinCount: penguinActors.length,
+      nutcrackerCount: nutcrackerActors.length,
       signPenguinCount: sharedSignPenguins.length,
       signMessCount: sharedSignSurface.messes.length,
       globalCalmTimer: Number(globalCalmTimer.toFixed(2)),

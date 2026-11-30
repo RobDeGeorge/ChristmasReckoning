@@ -851,8 +851,9 @@ export class Penguin extends RagdollActor {
       scarf: sh(pal.scarf),
       scarfDark: sh(tint(pal.scarf, -0.22)),
       stripe: sh(pal.stripe),
-      hat: sh(HAT_RED),
-      hatShade: sh(HAT_SHADE),
+      // The Santa hat is red unless the penguin has been dunked in a paint vat (palette.hat)
+      hat: sh(pal.hat || HAT_RED),
+      hatShade: sh(pal.hat ? tint(pal.hat, -0.25) : HAT_SHADE),
       fur: sh(FUR),
       furShade: sh(FUR_SHADE),
     };
@@ -1582,7 +1583,7 @@ export class Penguin extends RagdollActor {
 
     // Ground contact shadow when over the room floor (not while perched on the sign)
     const torsoBasePt = P[S[1].a];
-    if (!this.onSign && overFloor && torsoBasePt.z >= -4) {
+    if (!this.onSign && overFloor && torsoBasePt.z >= -4 && !(this.inBasinT > 0)) {
       const sh = isoToScreen(iso, torsoBasePt.x, torsoBasePt.y, 0);
       const lift = Math.max(0, torsoBasePt.z);
       const k = Math.max(0.25, 1 - lift / 260);

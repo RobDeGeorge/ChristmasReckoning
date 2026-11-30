@@ -386,32 +386,10 @@ export class StablesScene extends BaseIsoScene {
     }
 
     // Watering Trough: hollow open-top water basin! Actors plop right INSIDE down to floorZ,
-    // constrained gently by the 4 wooden trough walls instead of bouncing off a solid lid!
-    if (trough) {
-      const inBasinXY =
-        pt.x >= trough.x0 + 7 && pt.x <= trough.x1 - 7 &&
-        pt.y >= trough.y0 + 7 && pt.y <= trough.y1 - 7;
-      if (inBasinXY && pt.z < trough.topZ + pt.r) {
-        // Rest softly on the submerged wooden basin floor
-        if (pt.z < trough.floorZ + pt.r) {
-          pt.z = trough.floorZ + pt.r;
-          pt.pz = pt.z;
-        }
-      } else {
-        // Collide with the 4 thin rim walls around the basin
-        const rim = 8;
-        const rimWalls = [
-          { x0: trough.x0, x1: trough.x1, y0: trough.y1 - rim, y1: trough.y1, topZ: trough.topZ }, // front-left wall
-          { x0: trough.x1 - rim, x1: trough.x1, y0: trough.y0, y1: trough.y1, topZ: trough.topZ }, // front-right wall
-          { x0: trough.x0, x1: trough.x0 + rim, y0: trough.y0, y1: trough.y1, topZ: trough.topZ }, // back-left end
-          { x0: trough.x0, x1: trough.x1, y0: trough.y0, y1: trough.y0 + rim, topZ: trough.topZ }, // back-right wall
-        ];
-        for (const rw of rimWalls) {
-          this.collidePointWithBox(actor, pt, i, rw, dt, iso, fx, audio, onDeath);
-        }
-      }
-    }
+    // held in by solid walls that limbs drape over rather than pass through.
+    if (trough) this.collideBasin(actor, pt, i, trough, 8, dt, iso, fx, audio, onDeath);
     if (carrotCrate) {
+      if (i === 0) this.collideBonesWithBox(actor, carrotCrate);
       this.collidePointWithBox(actor, pt, i, carrotCrate, dt, iso, fx, audio, onDeath);
     }
   }
@@ -803,6 +781,12 @@ export class StablesScene extends BaseIsoScene {
     // Festive Christmas Wreath hanging on Back-Right wall near corner
     this._drawWallWreath(ctx, iso, 72, 2, 144);
 
+    // More Christmas cheer: garland and one stocking per stable hand on the open stretch of the
+    // Back-Left wall, and a string of lights under the icicles over the trough.
+    this._drawWallGarland(ctx, iso, 'left', 398, 508, 176, { swags: 2, sag: 9 });
+    this._drawWallStockings(ctx, iso, 'left', [446, 474, 502], 132, time, ['#d9382e', '#3c9a4c', '#f4c542']);
+    this._drawWallLights(ctx, iso, 'right', 286, 512, 124, time, { segs: 3, sag: 24, seed: 3 });
+
     const pat = this._ensurePaperPattern(ctx);
     if (pat) {
       ctx.fillStyle = pat;
@@ -905,6 +889,10 @@ export class StablesScene extends BaseIsoScene {
     ctx.beginPath(); ctx.roundRect(-34, -9, 68, 18, 4); ctx.fill(); ctx.stroke();
     ctx.fillStyle = '#8b261e'; ctx.font = '700 9.5px Fredoka, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText('STABLES', 0, 0.5);
+    ctx.save(); ctx.scale(0.5, 0.5);
+    this._drawHollySprig(ctx, -70, -16, -0.3);
+    this._drawHollySprig(ctx, 70, -16, 0.3);
+    ctx.restore();
     ctx.restore();
   }
 
@@ -1123,6 +1111,9 @@ export class StablesScene extends BaseIsoScene {
     const finial = isoToScreen(iso, (x0 + x1) * 0.5, (y0 + y1) * 0.5, topZ + 12);
     ctx.fillStyle = '#f4c542'; ctx.strokeStyle = INK; ctx.lineWidth = 1.8;
     ctx.beginPath(); ctx.arc(finial.sx, finial.sy, 4.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // Red Christmas bow tied round the top of the gatepost
+    const bow = isoToScreen(iso, x1 + 0.5, (y0 + y1) * 0.5, topZ - 4);
+    this._drawBow(ctx, bow.sx, bow.sy, 0.62);
     ctx.restore();
   }
 

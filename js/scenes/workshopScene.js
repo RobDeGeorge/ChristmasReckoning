@@ -342,6 +342,7 @@ export class WorkshopScene extends BaseIsoScene {
     }
 
     if (toyCrate) {
+      if (i === 0) this.collideBonesWithBox(actor, toyCrate);
       this.collidePointWithBox(actor, pt, i, toyCrate, dt, iso, fx, audio, onDeath);
     }
 
@@ -893,12 +894,12 @@ export class WorkshopScene extends BaseIsoScene {
     ctx.translate(pl.sx, pl.sy);
     ctx.rotate(Math.atan2(iso.isoY, iso.isoX));
     ctx.fillStyle = '#f4d39e'; ctx.strokeStyle = INK; ctx.lineWidth = 2.2;
-    ctx.beginPath(); ctx.roundRect(-26, -9, 52, 17, 4); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.roundRect(-37, -9, 74, 17, 4); ctx.fill(); ctx.stroke();
     ctx.fillStyle = INK;
     ctx.font = '700 9.5px Fredoka, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('ELVES', 0, 0);
+    ctx.fillText('WORKSHOP', 0, 0);
     ctx.restore();
   }
 

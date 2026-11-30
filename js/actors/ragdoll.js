@@ -92,6 +92,8 @@ export class RagdollActor {
   constructor(x, y, opts = {}) {
     this.id = nextActorId++;
     this.species = opts.species ?? 'actor';
+    // Cookies and wooden soldiers shed crumbs or splinters instead of blood.
+    this.bloodless = Boolean(opts.bloodless);
     this.mass = opts.mass ?? 1.0;
     this.scale = opts.scale ?? 1.0;
     this.L = opts.L ?? 94 * this.scale;
@@ -136,6 +138,11 @@ export class RagdollActor {
     this.chimneyTimer = 0;
     this.chimneyCooldown = 0;
     this.inOven = false;
+    this.inCannon = false;
+    // Set by the scene while the hip is down inside an open container (trough, vat, bin)
+    this.basin = null;
+    this.basinRim = 0;
+    this.inBasinT = 0;
     this.ovenTimer = 0;
     this.ovenCooldown = 0;
     this.mixerCooldown = 0;
@@ -274,6 +281,11 @@ export class RagdollActor {
 
   getElectricArcPairs() {
     return [[0, 4], [0, 6], [2, 8], [2, 10]];
+  }
+
+  // Floor mark left by a hard landing when the actor is bloodless.
+  getCrumbSplatColor() {
+    return this.palette?.icing || '#fffaf2';
   }
 
   // Every point still physically joined to ptIndex. A severed bone keeps its far half tied to
@@ -573,6 +585,27 @@ export class RagdollActor {
   }
 
   // Tight 3D AABB of connected body (reachable from core point 2 via uncut bones)
+  // True while the hip is down inside an open container. The scene then keeps the rest of
+  // the body within that container too, so the whole sprite can be treated as "inside".
+  isInBasin() {
+    return Boolean(this.basin) && this.inBasinT > 0;
+  }
+
+  // A body inside a container is depth-sorted as if it ended at the inner walls, so the
+  // container's near walls are drawn over it instead of the body over the walls.
+  clampBoundsToBasin(bounds) {
+    if (!this.isInBasin()) return bounds;
+    const b = this.basin;
+    const rim = this.basinRim;
+    const x0 = Math.max(bounds.x0, b.x0 + rim);
+    const y0 = Math.max(bounds.y0, b.y0 + rim);
+    return {
+      ...bounds,
+      x0, x1: Math.max(x0 + 1, Math.min(bounds.x1, b.x1 - rim - 0.5)),
+      y0, y1: Math.max(y0 + 1, Math.min(bounds.y1, b.y1 - rim - 0.5)),
+    };
+  }
+
   getBounds3D() {
     const P = this.p;
     const connected = new Set([2]);
@@ -953,7 +986,7 @@ export class RagdollActor {
     fx.addShake(6);
     const scr = isoToScreen(iso, a.x, a.y, a.z);
     const word = this.getSeverWord(bone);
-    fx.addImpactPopup(scr.sx + rand(-20, 20), scr.sy - 26 + rand(-10, 6), word, this.species === 'gingerbread' ? '#ffae42' : '#ff2424');
+    fx.addImpactPopup(scr.sx + rand(-20, 20), scr.sy - 26 + rand(-10, 6), word, this.bloodless ? '#ffae42' : '#ff2424');
     this.playTearSfx(audio);
 
     if (isVital) {
@@ -1053,9 +1086,9 @@ export class RagdollActor {
         fx.splatSign(hitSign.localX, hitSign.localY, sr, (pt.x - pt.px) * 16, -(pt.z - pt.pz) * 16);
       }
     } else if (dmg > 6) {
-      if (this.species === 'gingerbread') {
+      if (this.bloodless) {
         if (surface === 'floor') {
-          fx.splatCustomFloor(iso, pt.x, pt.y, sr * 0.72, this.palette?.icing || '#fffaf2', 0.65);
+          fx.splatCustomFloor(iso, pt.x, pt.y, sr * 0.72, this.getCrumbSplatColor(), 0.65);
         }
       } else if (surface === 'wallLeft') {
         fx.splatWall(iso, 2, pt.y, pt.z, sr, (pt.y - pt.py) * 14, -(pt.z - pt.pz) * 14, true);
@@ -1305,6 +1338,151 @@ export class RagdollActor {
     }
   }
 
+  _pickRoamGoal(walkBounds, obstacles, actors = null) {
+    for (let tries = 0; tries < 14; tries++) {
+      const gx = rand(walkBounds.minX + 34, walkBounds.maxX - 34);
+      const gy = rand(walkBounds.minY + 34, walkBounds.maxY - 34);
+      const safe = resolveFloorPoint(gx, gy, walkBounds, obstacles, 18);
+      if (Math.hypot(safe.x - this.x, safe.y - this.y) < 85) continue;
+      // Avoid picking a goal right on top of another living actor
+      if (actors && actors.some((a) => a !== this && a.alive && Math.hypot(a.x - safe.x, a.y - safe.y) < 44)) {
+        continue;
+      }
+      this.goalX = safe.x;
+      this.goalY = safe.y;
+      this.lastProgressDist = Math.hypot(this.goalX - this.x, this.goalY - this.y);
+      this.stuckTimer = 0;
+      return;
+    }
+    const safe = resolveFloorPoint(rand(120, 400), rand(120, 400), walkBounds, obstacles, 18);
+    this.goalX = safe.x;
+    this.goalY = safe.y;
+    this.lastProgressDist = Math.hypot(this.goalX - this.x, this.goalY - this.y);
+    this.stuckTimer = 0;
+  }
+
+  // Smooth steering for simple walkers (gingerbread men, nutcrackers): tangent hysteresis around
+  // obstacles, actor separation & rate-limited turns. Elves, reindeer and penguins override it.
+  _steerStep(dt, sp, env, threats, dodgeThreats) {
+    const { walkBounds, obstacles, actors } = env;
+    let desX = this.goalX - this.x;
+    let desY = this.goalY - this.y;
+    const goalDist = Math.hypot(desX, desY);
+    if (goalDist > 1e-3) {
+      desX /= goalDist;
+      desY /= goalDist;
+    } else {
+      desX = Math.cos(this.heading);
+      desY = Math.sin(this.heading);
+    }
+
+    let steerX = desX * 1.45;
+    let steerY = desY * 1.45;
+
+    const pad = 14;
+    const lookPad = pad + 18;
+    const avoidScale = clamp((goalDist - 12) / 52, 0.12, 1.0);
+    if (obstacles) {
+      for (const obs of obstacles) {
+        if (obs.kind === 'circle') {
+          const dx = this.x - obs.x;
+          const dy = this.y - obs.y;
+          const d = Math.hypot(dx, dy) || 1;
+          const margin = obs.r + lookPad;
+          if (d < margin) {
+            const nx = dx / d, ny = dy / d;
+            const w = ((margin - d) / lookPad) * avoidScale;
+            steerX += nx * w * 1.9;
+            steerY += ny * w * 1.9;
+            const tx1 = -ny, ty1 = nx;
+            const dot = tx1 * desX + ty1 * desY;
+            if (Math.abs(dot) > 0.35) this.avoidTurnDir = dot > 0 ? 1 : -1;
+            steerX += tx1 * this.avoidTurnDir * w * 1.35;
+            steerY += ty1 * this.avoidTurnDir * w * 1.35;
+          }
+          continue;
+        }
+
+        const nearX = clamp(this.x, obs.x0, obs.x1);
+        const nearY = clamp(this.y, obs.y0, obs.y1);
+        const dx = this.x - nearX;
+        const dy = this.y - nearY;
+        const d = Math.hypot(dx, dy);
+        if (d < lookPad && d > 1e-4) {
+          const nx = dx / d, ny = dy / d;
+          const w = ((lookPad - d) / lookPad) * avoidScale;
+          steerX += nx * w * 1.95;
+          steerY += ny * w * 1.95;
+          const tx1 = -ny, ty1 = nx;
+          const dot = tx1 * desX + ty1 * desY;
+          if (Math.abs(dot) > 0.35) this.avoidTurnDir = dot > 0 ? 1 : -1;
+          steerX += tx1 * this.avoidTurnDir * w * 1.45;
+          steerY += ty1 * this.avoidTurnDir * w * 1.45;
+        }
+      }
+    }
+
+    // Actor-to-actor separation so walkers never clump into a twitching pile!
+    if (actors) {
+      for (const other of actors) {
+        if (other === this || !other.alive || other.state === 'rag' || other.inOven || other.inChimney || other.inCannon) continue;
+        const sepR = other.species === 'reindeer' ? 42 : 32;
+        const dx = this.x - other.x;
+        const dy = this.y - other.y;
+        const d = Math.hypot(dx, dy);
+        if (d > 1e-3 && d < sepR) {
+          const w = ((sepR - d) / sepR) * Math.max(0.35, avoidScale);
+          steerX += (dx / d) * w * 1.15;
+          steerY += (dy / d) * w * 1.15;
+        }
+      }
+    }
+
+    if (dodgeThreats && threats.length > 0) {
+      for (const th of threats) {
+        const dx = this.x - th.x;
+        const dy = this.y - th.y;
+        const d = Math.hypot(dx, dy);
+        const avoidR = th.avoidR || 155;
+        if (d > 1e-3 && d < avoidR) {
+          const w = (avoidR - d) / avoidR;
+          steerX += (dx / d) * w * (th.kind === 'grab' ? 2.3 : 1.7);
+          steerY += (dy / d) * w * (th.kind === 'grab' ? 2.3 : 1.7);
+        }
+      }
+    }
+
+    const wallM = 22;
+    const wallScale = clamp((goalDist - 16) / 54, 0, 1);
+    if (this.x < walkBounds.minX + wallM) steerX += ((walkBounds.minX + wallM - this.x) / wallM) * 0.9 * wallScale;
+    if (this.x > walkBounds.maxX - wallM) steerX -= ((this.x - (walkBounds.maxX - wallM)) / wallM) * 0.9 * wallScale;
+    if (this.y < walkBounds.minY + wallM) steerY += ((walkBounds.minY + wallM - this.y) / wallM) * 0.9 * wallScale;
+    if (this.y > walkBounds.maxY - wallM) steerY -= ((this.y - (walkBounds.maxY - wallM)) / wallM) * 0.9 * wallScale;
+
+    const steerLen = Math.hypot(steerX, steerY);
+    if (steerLen > 0.05) {
+      const blend = Math.min(1, dt * 8.5);
+      this.smoothSteerX += (steerX / steerLen - this.smoothSteerX) * blend;
+      this.smoothSteerY += (steerY / steerLen - this.smoothSteerY) * blend;
+      if (Math.hypot(this.smoothSteerX, this.smoothSteerY) > 0.08) {
+        const targetHeading = Math.atan2(this.smoothSteerY, this.smoothSteerX);
+        const diff = angleDiff(targetHeading, this.heading);
+        const maxTurn = dt * (dodgeThreats ? 7.2 : 5.4);
+        this.heading += clamp(diff, -maxTurn, maxTurn);
+      }
+    }
+
+    const step = Math.min(goalDist, sp * dt);
+    const rawX = this.x + Math.cos(this.heading) * step;
+    const rawY = this.y + Math.sin(this.heading) * step;
+    const resolved = resolveFloorPoint(rawX, rawY, walkBounds, obstacles, pad);
+    const moved = Math.hypot(resolved.x - this.x, resolved.y - this.y);
+    this.x = resolved.x;
+    this.y = resolved.y;
+    this.phase += moved / (0.086 * this.L);
+    return goalDist;
+  }
+
   _updateCommonTimers(dt, env, fx, audio, onDeath) {
     const { iso } = env;
 
@@ -1313,7 +1491,8 @@ export class RagdollActor {
       if (pt.bleedTimer > 0) {
         pt.bleedTimer -= dt;
         if (Math.random() < dt * 14) {
-          fx.sprayBlood3D(pt.x, pt.y, pt.z, rand(-0.6, 0.6), rand(-0.6, 0.6), rand(0.4, 1.0), 1, rand(110, 220));
+          if (this.bloodless) this.emitStumpParticle(pt, rand(-1, 1), rand(-1, 1), fx);
+          else fx.sprayBlood3D(pt.x, pt.y, pt.z, rand(-0.6, 0.6), rand(-0.6, 0.6), rand(0.4, 1.0), 1, rand(110, 220));
         }
       }
     }
@@ -1321,6 +1500,7 @@ export class RagdollActor {
     if (this.hurtFlash > 0) this.hurtFlash = Math.max(0, this.hurtFlash - dt);
     if (this.dizzyTimer > 0) this.dizzyTimer = Math.max(0, this.dizzyTimer - dt);
     if (this.speechCooldown > 0) this.speechCooldown -= dt;
+    if (this.inBasinT > 0) this.inBasinT = Math.max(0, this.inBasinT - dt);
     if (this.shockTimer > 0) this.shockTimer = Math.max(0, this.shockTimer - dt);
     if (this.shockCooldown > 0) this.shockCooldown = Math.max(0, this.shockCooldown - dt);
     if (this.voidLineCooldown > 0) this.voidLineCooldown -= dt;
@@ -1508,9 +1688,9 @@ export class RagdollActor {
     }
 
     // Corpse blood pool on floorboards (skip crimson pools for crunchy gingerbread!)
-    if (this.dead && this.species !== 'gingerbread') {
+    if (this.dead) {
       if (this.held === 0) this.deadT += dt;
-      if (hip.z < 0.30 * this.L && this.deadT < 5.5 && (this.bloodiness > 0.2 || this.bleed > 0) && (this.poolT -= dt) <= 0) {
+      if (!this.bloodless && hip.z < 0.30 * this.L && this.deadT < 5.5 && (this.bloodiness > 0.2 || this.bleed > 0) && (this.poolT -= dt) <= 0) {
         this.poolT = 0.22;
         fx.poolFloor(iso, hip.x + rand(-16, 16), hip.y + rand(-16, 16), (10 + this.deadT * 4.8) * Math.min(1.3, 0.85 + this.mass * 0.15));
       }

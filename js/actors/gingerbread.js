@@ -4,8 +4,6 @@
 // independent depth-sorted detached limbs, oven-baked hardening, and storybook cartoon art.
 
 import {
-  SUB,
-  clamp,
   solveIK2D,
   isoToScreen,
 } from '../physics.js';
@@ -14,8 +12,6 @@ import {
   INK,
   pick,
   rand,
-  angleDiff,
-  resolveFloorPoint,
 } from './ragdoll.js';
 
 const GINGERBREAD_PALETTES = [
@@ -86,6 +82,7 @@ export class Gingerbread extends RagdollActor {
       ...opts,
       species: 'gingerbread',
       mass: 0.68,
+      bloodless: true,
       scale,
       L: 82 * scale,
       maxHp: 78,
@@ -268,150 +265,6 @@ export class Gingerbread extends RagdollActor {
       placeArm(3, 4, -1, 0.225 * L, nz - 0.085 * L - sw * 0.045 * L + idle, -sw * 0.09 * L);
       placeArm(5, 6, 1, 0.225 * L, nz - 0.085 * L + sw * 0.045 * L + idle, sw * 0.09 * L);
     }
-  }
-
-  _pickRoamGoal(walkBounds, obstacles, actors = null) {
-    for (let tries = 0; tries < 14; tries++) {
-      const gx = rand(walkBounds.minX + 34, walkBounds.maxX - 34);
-      const gy = rand(walkBounds.minY + 34, walkBounds.maxY - 34);
-      const safe = resolveFloorPoint(gx, gy, walkBounds, obstacles, 18);
-      if (Math.hypot(safe.x - this.x, safe.y - this.y) < 85) continue;
-      // Avoid picking a goal right on top of another living actor
-      if (actors && actors.some((a) => a !== this && a.alive && Math.hypot(a.x - safe.x, a.y - safe.y) < 44)) {
-        continue;
-      }
-      this.goalX = safe.x;
-      this.goalY = safe.y;
-      this.lastProgressDist = Math.hypot(this.goalX - this.x, this.goalY - this.y);
-      this.stuckTimer = 0;
-      return;
-    }
-    const safe = resolveFloorPoint(rand(120, 400), rand(120, 400), walkBounds, obstacles, 18);
-    this.goalX = safe.x;
-    this.goalY = safe.y;
-    this.lastProgressDist = Math.hypot(this.goalX - this.x, this.goalY - this.y);
-    this.stuckTimer = 0;
-  }
-
-  // Smooth steering matching Elf._steerStep: tangent hysteresis, actor separation & rate-limited turns (no twitching!)
-  _steerStep(dt, sp, env, threats, dodgeThreats) {
-    const { walkBounds, obstacles, actors } = env;
-    let desX = this.goalX - this.x;
-    let desY = this.goalY - this.y;
-    const goalDist = Math.hypot(desX, desY);
-    if (goalDist > 1e-3) {
-      desX /= goalDist;
-      desY /= goalDist;
-    } else {
-      desX = Math.cos(this.heading);
-      desY = Math.sin(this.heading);
-    }
-
-    let steerX = desX * 1.45;
-    let steerY = desY * 1.45;
-
-    const pad = 14;
-    const lookPad = pad + 18;
-    const avoidScale = clamp((goalDist - 12) / 52, 0.12, 1.0);
-    if (obstacles) {
-      for (const obs of obstacles) {
-        if (obs.kind === 'circle') {
-          const dx = this.x - obs.x;
-          const dy = this.y - obs.y;
-          const d = Math.hypot(dx, dy) || 1;
-          const margin = obs.r + lookPad;
-          if (d < margin) {
-            const nx = dx / d, ny = dy / d;
-            const w = ((margin - d) / lookPad) * avoidScale;
-            steerX += nx * w * 1.9;
-            steerY += ny * w * 1.9;
-            const tx1 = -ny, ty1 = nx;
-            const dot = tx1 * desX + ty1 * desY;
-            if (Math.abs(dot) > 0.35) this.avoidTurnDir = dot > 0 ? 1 : -1;
-            steerX += tx1 * this.avoidTurnDir * w * 1.35;
-            steerY += ty1 * this.avoidTurnDir * w * 1.35;
-          }
-          continue;
-        }
-
-        const nearX = clamp(this.x, obs.x0, obs.x1);
-        const nearY = clamp(this.y, obs.y0, obs.y1);
-        const dx = this.x - nearX;
-        const dy = this.y - nearY;
-        const d = Math.hypot(dx, dy);
-        if (d < lookPad && d > 1e-4) {
-          const nx = dx / d, ny = dy / d;
-          const w = ((lookPad - d) / lookPad) * avoidScale;
-          steerX += nx * w * 1.95;
-          steerY += ny * w * 1.95;
-          const tx1 = -ny, ty1 = nx;
-          const dot = tx1 * desX + ty1 * desY;
-          if (Math.abs(dot) > 0.35) this.avoidTurnDir = dot > 0 ? 1 : -1;
-          steerX += tx1 * this.avoidTurnDir * w * 1.45;
-          steerY += ty1 * this.avoidTurnDir * w * 1.45;
-        }
-      }
-    }
-
-    // Actor-to-actor separation so gingerbread men never clump into a twitching pile!
-    if (actors) {
-      for (const other of actors) {
-        if (other === this || !other.alive || other.state === 'rag' || other.inOven || other.inChimney) continue;
-        const sepR = other.species === 'reindeer' ? 42 : 32;
-        const dx = this.x - other.x;
-        const dy = this.y - other.y;
-        const d = Math.hypot(dx, dy);
-        if (d > 1e-3 && d < sepR) {
-          const w = ((sepR - d) / sepR) * Math.max(0.35, avoidScale);
-          steerX += (dx / d) * w * 1.15;
-          steerY += (dy / d) * w * 1.15;
-        }
-      }
-    }
-
-    if (dodgeThreats && threats.length > 0) {
-      for (const th of threats) {
-        const dx = this.x - th.x;
-        const dy = this.y - th.y;
-        const d = Math.hypot(dx, dy);
-        const avoidR = th.avoidR || 155;
-        if (d > 1e-3 && d < avoidR) {
-          const w = (avoidR - d) / avoidR;
-          steerX += (dx / d) * w * (th.kind === 'grab' ? 2.3 : 1.7);
-          steerY += (dy / d) * w * (th.kind === 'grab' ? 2.3 : 1.7);
-        }
-      }
-    }
-
-    const wallM = 22;
-    const wallScale = clamp((goalDist - 16) / 54, 0, 1);
-    if (this.x < walkBounds.minX + wallM) steerX += ((walkBounds.minX + wallM - this.x) / wallM) * 0.9 * wallScale;
-    if (this.x > walkBounds.maxX - wallM) steerX -= ((this.x - (walkBounds.maxX - wallM)) / wallM) * 0.9 * wallScale;
-    if (this.y < walkBounds.minY + wallM) steerY += ((walkBounds.minY + wallM - this.y) / wallM) * 0.9 * wallScale;
-    if (this.y > walkBounds.maxY - wallM) steerY -= ((this.y - (walkBounds.maxY - wallM)) / wallM) * 0.9 * wallScale;
-
-    const steerLen = Math.hypot(steerX, steerY);
-    if (steerLen > 0.05) {
-      const blend = Math.min(1, dt * 8.5);
-      this.smoothSteerX += (steerX / steerLen - this.smoothSteerX) * blend;
-      this.smoothSteerY += (steerY / steerLen - this.smoothSteerY) * blend;
-      if (Math.hypot(this.smoothSteerX, this.smoothSteerY) > 0.08) {
-        const targetHeading = Math.atan2(this.smoothSteerY, this.smoothSteerX);
-        const diff = angleDiff(targetHeading, this.heading);
-        const maxTurn = dt * (dodgeThreats ? 7.2 : 5.4);
-        this.heading += clamp(diff, -maxTurn, maxTurn);
-      }
-    }
-
-    const step = Math.min(goalDist, sp * dt);
-    const rawX = this.x + Math.cos(this.heading) * step;
-    const rawY = this.y + Math.sin(this.heading) * step;
-    const resolved = resolveFloorPoint(rawX, rawY, walkBounds, obstacles, pad);
-    const moved = Math.hypot(resolved.x - this.x, resolved.y - this.y);
-    this.x = resolved.x;
-    this.y = resolved.y;
-    this.phase += moved / (0.086 * this.L);
-    return goalDist;
   }
 
   update(dt, t, env, scares, grabs, fx, audio, onDeath) {
@@ -840,7 +693,7 @@ export class Gingerbread extends RagdollActor {
     ctx.globalAlpha = this.alpha;
 
     // Ground shadow
-    if (this.isOverFloor(iso) && P[2].z >= -10) {
+    if (this.isOverFloor(iso) && P[2].z >= -10 && !(this.inBasinT > 0)) {
       const sh = isoToScreen(iso, P[2].x, P[2].y, 0);
       const lift = Math.max(0, P[2].z - 22);
       const shScale = Math.max(0.32, 1 - lift / 260);

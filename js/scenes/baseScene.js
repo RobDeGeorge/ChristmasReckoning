@@ -8,6 +8,10 @@ import { isoToScreen } from '../physics.js';
 
 export const INK = '#2a1710';
 
+function clampNum(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
 export class BaseIsoScene {
   constructor(meta = {}) {
     this.id = meta.id ?? 'base';
@@ -252,6 +256,187 @@ export class BaseIsoScene {
       }
     }
     return true;
+  }
+
+  // ---- Open-top container collision (trough, vats, bins) ----
+  // The basin is a hollow box with solid walls `rim` thick and an inner floor at b.floorZ.
+  // A drawn character is one sprite, so it can only ever look right if it is wholly in the
+  // container or wholly out of it. The hip decides which:
+  //   - Hip outside: the container is a solid block to the rest of the body. Nothing dips in.
+  //   - Hip inside:  the rest of the body is held within the container's footprint, down in
+  //                  the cavity or resting on top of the rim. Nothing hangs down the outside.
+  // The hip itself (and any torn-off part, which has no hip) uses wall-side memory: once in
+  // the cavity it stays in until it rises over the rim, and from outside the walls are solid
+  // even to something moving fast enough to skip across a thin wall in one step.
+  collideBasin(actor, pt, i, b, rim, dt, iso, fx, audio, onDeath) {
+    if (i === 0) this._liftBonesOverRim(actor, b, rim);
+
+    const r = pt.r;
+    if (pt.x < b.x0 - r - 40 || pt.x > b.x1 + r + 40 || pt.y < b.y0 - r - 40 || pt.y > b.y1 + r + 40 || pt.z > b.topZ + r + 40) return;
+
+    const ix0 = b.x0 + rim, ix1 = b.x1 - rim, iy0 = b.y0 + rim, iy1 = b.y1 - rim;
+    const inner = (x, y) => x >= ix0 && x <= ix1 && y >= iy0 && y <= iy1;
+    const nowIn = inner(pt.x, pt.y);
+    const outer = { x0: b.x0, x1: b.x1, y0: b.y0, y1: b.y1, topZ: b.topZ };
+
+    const keepInside = () => {
+      if (pt.z < b.floorZ + r) {
+        pt.z = b.floorZ + r;
+        pt.pz = pt.z;
+      }
+      if (pt.z < b.topZ - 1) {
+        const pad = Math.min(r * 0.7, (ix1 - ix0) * 0.5 - 1, (iy1 - iy0) * 0.5 - 1);
+        const cx = clampNum(pt.x, ix0 + pad, ix1 - pad);
+        const cy = clampNum(pt.y, iy0 + pad, iy1 - pad);
+        if (cx !== pt.x) { pt.x = cx; pt.px = cx; }
+        if (cy !== pt.y) { pt.y = cy; pt.py = cy; }
+      }
+    };
+
+    // A held point follows the cursor; only the floor applies to it.
+    if (pt.pin) {
+      if (nowIn && pt.z < b.floorZ + r) { pt.z = b.floorZ + r; pt.pz = pt.z; }
+      return;
+    }
+
+    const isHip = i === 2;
+    if (!isHip && !actor.isLoosePoint(i)) {
+      // ---- Part of the main body: follow the hip ----
+      const hipIn = actor.basin === b && actor.inBasinT > 0;
+      if (!hipIn) {
+        this.collidePointWithBox(actor, pt, i, outer, dt, iso, fx, audio, onDeath);
+        return;
+      }
+      if (nowIn) {
+        keepInside();
+        return;
+      }
+      // Over or beyond a wall while the body is inside: stay within the footprint, up on the rim
+      if (pt.z < b.topZ + 1 + r * 0.6 || (pt.z < b.topZ + 40 && (pt.x < b.x0 || pt.x > b.x1 || pt.y < b.y0 || pt.y > b.y1))) {
+        const tx = clampNum(pt.x, b.x0 + 1, b.x1 - 1);
+        const ty = clampNum(pt.y, b.y0 + 1, b.y1 - 1);
+        const tz = Math.max(pt.z, b.topZ + 1 + r * 0.6);
+        const dx = tx - pt.x, dy = ty - pt.y, dz = tz - pt.z;
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist > 0.01) {
+          const k = Math.min(1, 22 / dist);        // haul it in within a step or two
+          pt.x += dx * k; pt.y += dy * k; pt.z += dz * k;
+          pt.px = pt.x; pt.py = pt.y; pt.pz = pt.z;
+        }
+      }
+      return;
+    }
+
+    // ---- The hip, or a torn-off part: wall-side memory ----
+    const wasIn = inner(pt.px, pt.py);
+    const belowRim = pt.z < b.topZ - 1;
+    const cameFromAbove = pt.pz >= b.topZ - 2;
+
+    if (isHip && nowIn && pt.z < b.topZ + 90) {
+      // The hip is in the cavity, or directly above it on the way in or out: the body counts
+      // as "in" (rest of the body, draw order, shadow). Counting the space above the opening
+      // lets a body being lowered in sink as one piece instead of landing on a lid.
+      actor.basin = b;
+      actor.basinRim = rim;
+      actor.inBasinT = 0.12;
+    }
+
+    if (nowIn) {
+      if (!wasIn && belowRim && !cameFromAbove) {
+        // Skipped sideways through a wall this step: put it back outside, on the side it came from
+        if (pt.px < ix0) pt.x = b.x0 - r;
+        else if (pt.px > ix1) pt.x = b.x1 + r;
+        if (pt.py < iy0) pt.y = b.y0 - r;
+        else if (pt.py > iy1) pt.y = b.y1 + r;
+        pt.px = pt.x;
+        pt.py = pt.y;
+        return;
+      }
+      keepInside();
+      return;
+    }
+
+    if (wasIn && belowRim && !cameFromAbove) {
+      // Was in the cavity and is trying to leave through a wall
+      pt.x = clampNum(pt.x, ix0, ix1);
+      pt.y = clampNum(pt.y, iy0, iy1);
+      keepInside();
+      return;
+    }
+    // From outside (or from above), the whole container is one solid block up to the rim
+    this.collidePointWithBox(actor, pt, i, outer, dt, iso, fx, audio, onDeath);
+  }
+
+  // Torn-off parts only (the main body is handled by the hip rule above). A loose limb with
+  // one end down in the cavity and the other down outside cannot clear the rim while both
+  // ends stay low, because bones are straight, so its outer end is hauled up onto the rim.
+  _liftBonesOverRim(actor, b, rim) {
+    if (actor.bleed === 0 || actor.held > 0) return;
+    const ix0 = b.x0 + rim, ix1 = b.x1 - rim, iy0 = b.y0 + rim, iy1 = b.y1 - rim;
+    const inner = (q) => q.x >= ix0 && q.x <= ix1 && q.y >= iy0 && q.y <= iy1;
+    const clearZ = b.topZ + 2;
+    for (const bone of actor.s) {
+      if (bone.soft || actor._pieceOf(bone.b).has(2)) continue;
+      const A = actor.p[bone.a];
+      const B = actor.p[bone.b];
+      const aIn = inner(A) && A.z < clearZ + A.r;
+      const bIn = inner(B) && B.z < clearZ + B.r;
+      if (aIn === bIn) continue;
+
+      let need = 0;
+      let wx = 0;
+      let wy = 0;
+      for (const t of [0.15, 0.3, 0.45, 0.6, 0.75, 0.9]) {
+        const qx = A.x + (B.x - A.x) * t;
+        const qy = A.y + (B.y - A.y) * t;
+        const qz = A.z + (B.z - A.z) * t;
+        const inOuter = qx >= b.x0 && qx <= b.x1 && qy >= b.y0 && qy <= b.y1;
+        const inInner = qx >= ix0 && qx <= ix1 && qy >= iy0 && qy <= iy1;
+        if (inOuter && !inInner && clearZ - qz > need) { need = clearZ - qz; wx = qx; wy = qy; }
+      }
+      if (need <= 0) continue;
+
+      const mover = aIn ? B : A;
+      if (mover.pin) continue;
+      const dx = wx - mover.x, dy = wy - mover.y, dz = clearZ + mover.r * 0.6 - mover.z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist < 0.01) continue;
+      const k = Math.min(1, 7 / dist);
+      mover.x += dx * k; mover.y += dy * k; mover.z += dz * k;
+      mover.px = mover.x; mover.py = mover.y; mover.pz = mover.z;
+    }
+  }
+
+  // Solid-box companion to collidePointWithBox: a bone whose ends sit on opposite sides of the
+  // box (so no point is inside it) is pushed out through the nearest face. Call once per actor.
+  collideBonesWithBox(actor, box) {
+    if (actor.held > 0) return;      // never fight the player's hand while they are dragging
+    const z0 = box.z0 ?? 0;
+    for (const bone of actor.s) {
+      if (bone.soft) continue;
+      const A = actor.p[bone.a];
+      const B = actor.p[bone.b];
+      const qx = (A.x + B.x) * 0.5;
+      const qy = (A.y + B.y) * 0.5;
+      const qz = (A.z + B.z) * 0.5;
+      if (qx <= box.x0 || qx >= box.x1 || qy <= box.y0 || qy >= box.y1 || qz <= z0 || qz >= box.topZ) continue;
+      const pens = [
+        [box.topZ - qz, 0, 0, 1],
+        [qx - box.x0, -1, 0, 0],
+        [box.x1 - qx, 1, 0, 0],
+        [qy - box.y0, 0, -1, 0],
+        [box.y1 - qy, 0, 1, 0],
+      ];
+      let best = pens[0];
+      for (const pen of pens) if (pen[0] < best[0]) best = pen;
+      const push = Math.min(best[0] + 0.5, 5);
+      for (const pt of [A, B]) {
+        if (pt.pin) continue;
+        pt.x += best[1] * push; pt.px += best[1] * push;
+        pt.y += best[2] * push; pt.py += best[2] * push;
+        pt.z += best[3] * push; pt.pz += best[3] * push;
+      }
+    }
   }
 
   // Overridable scene hooks
@@ -631,6 +816,137 @@ export class BaseIsoScene {
       ctx.restore();
     }
 
+    ctx.restore();
+  }
+
+  // ---- Shared Christmas wall decorations ----
+  // These lie flat on a back wall: wall 'left' is the x = 0 wall (position `a` runs along y),
+  // wall 'right' is the y = 0 wall (position `a` runs along x).
+  _wallPt(iso, wall, a, z, off = 1) {
+    return wall === 'left' ? isoToScreen(iso, off, a, z) : isoToScreen(iso, a, off, z);
+  }
+
+  _drawBow(ctx, x, y, size = 1, color = '#d9382e') {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(size, size);
+    ctx.fillStyle = color; ctx.strokeStyle = INK; ctx.lineWidth = 1.8 / size; ctx.lineJoin = 'round';
+    for (const dir of [-1, 1]) {
+      ctx.beginPath();                                  // trailing ribbon tail
+      ctx.moveTo(dir * 1, 1); ctx.lineTo(dir * 7, 13); ctx.lineTo(dir * 2.5, 11); ctx.lineTo(dir * 1.5, 14);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+    }
+    for (const dir of [-1, 1]) {
+      ctx.beginPath();                                  // bow loop
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(dir * 6, -9, dir * 12, -4);
+      ctx.quadraticCurveTo(dir * 13, 4, 0, 0);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+    }
+    ctx.beginPath(); ctx.arc(0, 0, 2.8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.restore();
+  }
+
+  // Evergreen garland draped in swags between a0 and a1, tied up with red bows.
+  _drawWallGarland(ctx, iso, wall, a0, a1, z, opts = {}) {
+    const swags = opts.swags ?? 2;
+    const sag = opts.sag ?? 16;
+    const step = (a1 - a0) / swags;
+    ctx.save();
+    ctx.lineCap = 'round';
+    const joints = [];
+    for (let s = 0; s < swags; s++) {
+      const p0 = this._wallPt(iso, wall, a0 + s * step, z);
+      const p1 = this._wallPt(iso, wall, a0 + (s + 1) * step, z);
+      const pm = this._wallPt(iso, wall, a0 + (s + 0.5) * step, z - sag * 2);
+      const trace = () => { ctx.beginPath(); ctx.moveTo(p0.sx, p0.sy); ctx.quadraticCurveTo(pm.sx, pm.sy, p1.sx, p1.sy); };
+      ctx.setLineDash([]);
+      ctx.strokeStyle = INK; ctx.lineWidth = 11.5; trace(); ctx.stroke();
+      ctx.strokeStyle = '#2f7a3d'; ctx.lineWidth = 7.5; trace(); ctx.stroke();
+      ctx.strokeStyle = '#58b368'; ctx.lineWidth = 2.6; ctx.setLineDash([3.5, 6]); trace(); ctx.stroke();
+      ctx.setLineDash([]);
+      for (const t of [0.22, 0.5, 0.78]) {              // red berries nestled in the needles
+        const bx = (1 - t) * (1 - t) * p0.sx + 2 * (1 - t) * t * pm.sx + t * t * p1.sx;
+        const by = (1 - t) * (1 - t) * p0.sy + 2 * (1 - t) * t * pm.sy + t * t * p1.sy;
+        ctx.fillStyle = '#e62c25'; ctx.strokeStyle = INK; ctx.lineWidth = 1.4;
+        ctx.beginPath(); ctx.arc(bx, by + 1.5, 2.6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      }
+      if (s === 0) joints.push(p0);
+      joints.push(p1);
+    }
+    for (const j of joints) this._drawBow(ctx, j.sx, j.sy, opts.bowSize ?? 0.82);
+    ctx.restore();
+  }
+
+  // Twinkling string of coloured bulbs sagging between a0 and a1.
+  _drawWallLights(ctx, iso, wall, a0, a1, z, time, opts = {}) {
+    const bulbColors = ['#ff4d4d', '#ffe066', '#4cd964', '#4da6ff', '#ff9f1c'];
+    const segs = opts.segs ?? 3;
+    const sag = opts.sag ?? 30;
+    const seed = opts.seed ?? 0;
+    const step = (a1 - a0) / segs;
+    ctx.save();
+    for (let s = 0; s < segs; s++) {
+      const p0 = this._wallPt(iso, wall, a0 + s * step, z);
+      const p1 = this._wallPt(iso, wall, a0 + (s + 1) * step, z);
+      const pm = this._wallPt(iso, wall, a0 + (s + 0.5) * step, z - sag);
+      ctx.strokeStyle = INK; ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.moveTo(p0.sx, p0.sy); ctx.quadraticCurveTo(pm.sx, pm.sy, p1.sx, p1.sy); ctx.stroke();
+      for (let i = 1; i <= 3; i++) {
+        const t = i / 4;
+        const bx = (1 - t) * (1 - t) * p0.sx + 2 * (1 - t) * t * pm.sx + t * t * p1.sx;
+        const by = (1 - t) * (1 - t) * p0.sy + 2 * (1 - t) * t * pm.sy + t * t * p1.sy;
+        const idx = s * 3 + i + seed;
+        const glow = 0.6 + 0.4 * Math.sin(time * 3.5 + idx * 1.4);
+        ctx.fillStyle = bulbColors[idx % bulbColors.length];
+        ctx.globalAlpha = 0.25 * glow;
+        ctx.beginPath(); ctx.arc(bx, by + 5, 11, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = INK; ctx.lineWidth = 1.8;
+        ctx.beginPath(); ctx.ellipse(bx, by + 5, 3.8, 5.5, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  // Row of stockings hanging from wall pegs, swaying a little.
+  _drawWallStockings(ctx, iso, wall, positions, z, time, colors = ['#d9382e', '#3c9a4c', '#d9382e']) {
+    positions.forEach((a, i) => {
+      const sp = this._wallPt(iso, wall, a, z, 3);
+      ctx.save();
+      ctx.translate(sp.sx, sp.sy);
+      ctx.rotate(Math.sin(time * 1.8 + i * 1.3) * 0.06);
+      ctx.fillStyle = '#6b4526'; ctx.strokeStyle = INK; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(0, -4, 2.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();   // peg
+      ctx.fillStyle = colors[i % colors.length]; ctx.lineWidth = 2; ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-5, 0); ctx.lineTo(5, 0); ctx.lineTo(6, 16);
+      ctx.quadraticCurveTo(12, 19, 9, 25);
+      ctx.quadraticCurveTo(3, 28, -5, 22);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fff5e1';
+      ctx.beginPath(); ctx.roundRect(-7, -2, 14, 6, 3); ctx.fill(); ctx.stroke();
+      ctx.restore();
+    });
+  }
+
+  // Evergreen wreath with berries and a red bow.
+  _drawFestiveWreath(ctx, iso, wall, a, z, r = 17) {
+    const p = this._wallPt(iso, wall, a, z, 2);
+    ctx.save();
+    ctx.translate(p.sx, p.sy);
+    ctx.strokeStyle = INK; ctx.lineWidth = r * 0.62;
+    ctx.beginPath(); ctx.ellipse(0, 0, r * 0.86, r, -0.2, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = '#2f7a3d'; ctx.lineWidth = r * 0.4;
+    ctx.beginPath(); ctx.ellipse(0, 0, r * 0.86, r, -0.2, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = '#58b368'; ctx.lineWidth = 2.2; ctx.lineCap = 'round'; ctx.setLineDash([3, 6]);
+    ctx.beginPath(); ctx.ellipse(0, 0, r * 0.86, r, -0.2, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#e62c25'; ctx.strokeStyle = INK; ctx.lineWidth = 1.3;
+    for (const ang of [0.5, 2.0, 3.4, 4.6, 5.7]) {
+      ctx.beginPath(); ctx.arc(Math.cos(ang) * r * 0.86, Math.sin(ang) * r, 2.4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+    this._drawBow(ctx, 0, -r, 0.8);
     ctx.restore();
   }
 

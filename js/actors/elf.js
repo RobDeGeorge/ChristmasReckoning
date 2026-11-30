@@ -1485,7 +1485,7 @@ export class Elf extends RagdollActor {
     const stable = this.isStablehand;
     const overallCol = shadeColor(this.overallColor);
 
-    if (overFloor && hip.z >= -8) {
+    if (overFloor && hip.z >= -8 && !(this.inBasinT > 0)) {
       const shadowPos = isoToScreen(iso, hip.x, hip.y, 0);
       const hgt = clamp(1 - hip.z / 320, 0.20, 1);
       ctx.fillStyle = `rgba(38, 20, 12, ${0.28 * hgt})`;
