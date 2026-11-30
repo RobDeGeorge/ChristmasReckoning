@@ -33,7 +33,7 @@ export class StablesScene extends BaseIsoScene {
       plaqueTitle: 'STABLE INCIDENTS',
       hintText: 'psst… you can pick up the reindeer & elves',
       spawnLabel: 'More Reindeer',
-      spawnLabelShort: 'Reindeer',
+      doorHintText: 'psst… tap the barn gate for more reindeer',
       musicTheme: 'stables',
     });
 
@@ -507,7 +507,7 @@ export class StablesScene extends BaseIsoScene {
     actors.push(elf);
   }
 
-  spawnActorFromButton(actors, layout, fx, audio, ringBell = true) {
+  spawnActorFromDoor(actors, layout, fx, audio, ringBell = true) {
     this.spawnReindeerFromGate(actors, layout, fx, audio, ringBell);
   }
 

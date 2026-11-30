@@ -19,7 +19,6 @@ export class WorkshopScene extends BaseIsoScene {
       plaqueTitle: 'WORKSHOP INCIDENTS',
       hintText: 'psst… you can pick up the elves',
       spawnLabel: 'More Elves',
-      spawnLabelShort: 'Elves',
       musicTheme: 'workshop',
     });
 
@@ -408,7 +407,7 @@ export class WorkshopScene extends BaseIsoScene {
     return actors;
   }
 
-  spawnActorFromButton(actors, layout, fx, audio, ringBell = true) {
+  spawnActorFromDoor(actors, layout, fx, audio, ringBell = true) {
     if (actors.length >= MAX_ELVES) {
       const oldestDeadIdx = actors.findIndex((e) => e.dead && e.held === 0);
       if (oldestDeadIdx !== -1) actors.splice(oldestDeadIdx, 1);
@@ -439,7 +438,7 @@ export class WorkshopScene extends BaseIsoScene {
     if (aliveCount < target) {
       state.spawnTimer -= dt;
       if (state.spawnTimer <= 0) {
-        this.spawnActorFromButton(actors, layout, fx, audio, aliveCount === 0);
+        this.spawnActorFromDoor(actors, layout, fx, audio, aliveCount === 0);
         state.spawnTimer = 1.6 + Math.random() * 1.8;
       }
     } else {

@@ -1328,8 +1328,9 @@ export class RagdollActor {
         scene.collideActorFurniture(this, pt, i, dt, env, fx, audio, onDeath);
       }
 
-      // Swinging Countdown Sign collision when airborne
-      if (sign) {
+      // Swinging Countdown Sign collision when airborne (a body lifted by magic dust drifts
+      // straight past it, up and back down, rather than getting pinned under it or stranded on top)
+      if (sign && !(this.floatT > 0) && !this.dustFall) {
         const hit = sign.collideIsoPoint(pt, iso, dt, 0.40);
         if (hit && hit.impactSpeed > 420) {
           this._impact(i, hit.impactSpeed, 0, 0, -1, 'sign', iso, fx, audio, onDeath, hit);

@@ -43,17 +43,23 @@ html, body {
   cursor: grab;
 }
 
+#workshop.can-knock {
+  cursor: pointer;
+}
+
 #workshop.grabbing {
   cursor: grabbing;
 }
 
 .hud {
   position: fixed;
+  left: max(16px, env(safe-area-inset-left));
   right: max(16px, env(safe-area-inset-right));
   bottom: max(14px, env(safe-area-inset-bottom));
   display: flex;
   flex-wrap: nowrap;
-  justify-content: flex-end;
+  align-items: flex-end;
+  justify-content: flex-start;
   gap: 8px;
   z-index: 10;
   pointer-events: none;
@@ -96,8 +102,19 @@ html, body {
   color: #182b15;
 }
 
+/* The North Pole map button: the big one, on its own at the right end of the HUD row */
 .wood-btn.scene-btn {
+  margin-left: auto;
+  padding: 11px 18px;
+  border-radius: 16px;
+  font-size: 18px;
+  gap: 8px;
   background: linear-gradient(180deg, #ffe299 0%, #f0b857 55%, #d69335 100%);
+}
+
+.scene-btn .btn-svg {
+  width: 26px;
+  height: 26px;
 }
 
 .btn-svg {
@@ -122,35 +139,35 @@ html, body {
   visibility: hidden;
 }
 
-.hint {
+/* Scene picker: the ring itself is drawn on the canvas; this layer takes its input */
+.scene-picker {
   position: fixed;
-  left: max(20px, env(safe-area-inset-left));
-  bottom: max(18px, env(safe-area-inset-bottom));
-  z-index: 9;
-  pointer-events: none;
-  padding: 6px 14px;
-  border-radius: 999px;
-  border: 2.5px dashed rgba(42, 23, 16, 0.55);
-  background: rgba(255, 245, 225, 0.88);
-  color: var(--ink);
-  font-family: var(--font-hand);
-  font-size: 18px;
-  letter-spacing: 0.02em;
-  transform: rotate(-1.5deg);
-  box-shadow: 0 3px 0 rgba(42, 23, 16, 0.22);
-  transition: opacity 0.6s ease, transform 0.6s ease;
-  animation: hint-bob 2.6s ease-in-out infinite;
+  inset: 0;
+  z-index: 20;
+  touch-action: none;
+  cursor: pointer;
 }
 
-.hint.hidden {
+.scene-picker[hidden] {
+  display: none;
+}
+
+.scene-picker.dragging {
+  cursor: grabbing;
+}
+
+.hud {
+  transition: opacity 0.2s ease;
+}
+
+body.picking-scene .hud,
+body.picking-scene .hint {
   opacity: 0;
-  transform: translateY(10px) rotate(-1.5deg);
-  animation: none;
+  pointer-events: none;
 }
 
-@keyframes hint-bob {
-  0%, 100% { transform: translateY(0) rotate(-1.5deg); }
-  50% { transform: translateY(-4px) rotate(-0.5deg); }
+body.picking-scene .wood-btn {
+  pointer-events: none;
 }
 
 /* Counter-priority mode when viewport is compressed too small for the full workshop */
@@ -166,9 +183,14 @@ body.counter-only .hint {
     font-size: 13px;
   }
 
-  .hint {
+  .wood-btn.scene-btn {
+    padding: 10px 15px;
     font-size: 16px;
-    padding: 5px 12px;
+  }
+
+  .scene-btn .btn-svg {
+    width: 23px;
+    height: 23px;
   }
 }
 
@@ -200,22 +222,25 @@ body.counter-only .hint {
     height: 16px;
   }
 
+  /* Still the biggest in the row, but no taller, so the room keeps its space */
+  .wood-btn.scene-btn {
+    flex: 1.7 1 0;
+    max-width: 190px;
+    margin-left: 0;
+    padding: 6px 8px;
+    border-radius: 12px;
+    font-size: 14px;
+    gap: 5px;
+  }
+
+  .scene-btn .btn-svg {
+    width: 20px;
+    height: 20px;
+  }
+
   /* Buttons already share the row equally here, so the width reservation is not needed */
   .btn-label::after {
     display: none;
-  }
-
-  .hint {
-    left: 50%;
-    bottom: calc(60px + env(safe-area-inset-bottom));
-    transform: translateX(-50%) rotate(-1deg);
-    font-size: 15px;
-    white-space: nowrap;
-    animation: hint-bob-mobile 2.6s ease-in-out infinite;
-  }
-
-  .hint.hidden {
-    transform: translateX(-50%) translateY(10px) rotate(-1deg);
   }
 }
 
@@ -243,26 +268,41 @@ body.counter-only .hint {
     height: 14px;
   }
 
-  .hint {
-    bottom: calc(52px + env(safe-area-inset-bottom));
-    font-size: 14px;
-    padding: 4px 10px;
+  .wood-btn.scene-btn {
+    padding: 5px 4px;
+    border-radius: 10px;
+    font-size: 12.5px;
+    gap: 4px;
   }
-}
 
-@keyframes hint-bob-mobile {
-  0%, 100% { transform: translateX(-50%) translateY(0) rotate(-1deg); }
-  50% { transform: translateX(-50%) translateY(-4px) rotate(-0.3deg); }
+  .scene-btn .btn-svg {
+    width: 17px;
+    height: 17px;
+  }
 }
 
 /* Short landscape phones & compressed short windows */
 @media (max-height: 480px) and (orientation: landscape) {
   .hud {
-    left: auto;
+    left: max(10px, env(safe-area-inset-left));
     right: max(10px, env(safe-area-inset-right));
     bottom: max(8px, env(safe-area-inset-bottom));
-    justify-content: flex-end;
+    justify-content: flex-start;
     gap: 5px;
+  }
+
+  .wood-btn.scene-btn {
+    flex: 0 0 auto;
+    max-width: none;
+    margin-left: auto;
+    padding: 7px 12px;
+    font-size: 14px;
+    border-radius: 12px;
+  }
+
+  .scene-btn .btn-svg {
+    width: 19px;
+    height: 19px;
   }
 
   .wood-btn {
@@ -285,27 +325,25 @@ body.counter-only .hint {
   .btn-label::after {
     display: block;
   }
-
-  .hint {
-    left: max(10px, env(safe-area-inset-left));
-    bottom: max(8px, env(safe-area-inset-bottom));
-    transform: rotate(-1.5deg);
-    animation: hint-bob 2.6s ease-in-out infinite;
-    font-size: 13.5px;
-    padding: 4px 10px;
-  }
-
-  .hint.hidden {
-    transform: translateY(10px) rotate(-1.5deg);
-  }
 }
 
 /* Very short landscape phones (with mobile browser bars visible, ~210px-320px tall) */
 @media (max-height: 320px) and (orientation: landscape) {
   .hud {
+    left: max(8px, env(safe-area-inset-left));
     right: max(8px, env(safe-area-inset-right));
     bottom: max(6px, env(safe-area-inset-bottom));
     gap: 4px;
+  }
+
+  .wood-btn.scene-btn {
+    padding: 6px 10px;
+    font-size: 12.5px;
+  }
+
+  .scene-btn .btn-svg {
+    width: 17px;
+    height: 17px;
   }
 
   .wood-btn {
@@ -322,22 +360,83 @@ body.counter-only .hint {
     width: 13px;
     height: 13px;
   }
+}
 
+/* The "psst…" nudge: bottom middle, above the HUD row unless the row has room for it */
+.hint {
+  position: fixed;
+  left: 50%;
+  bottom: calc(max(14px, env(safe-area-inset-bottom)) + 64px);
+  z-index: 9;
+  pointer-events: none;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 2.5px dashed rgba(42, 23, 16, 0.55);
+  background: rgba(255, 245, 225, 0.88);
+  color: var(--ink);
+  font-family: var(--font-hand);
+  font-size: 18px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  transform: translateX(-50%) rotate(-1deg);
+  box-shadow: 0 3px 0 rgba(42, 23, 16, 0.22);
+  transition: opacity 0.6s ease, transform 0.6s ease;
+  animation: hint-bob 2.6s ease-in-out infinite;
+}
+
+.hint.hidden {
+  opacity: 0;
+  transform: translateX(-50%) translateY(10px) rotate(-1deg);
+  animation: none;
+}
+
+@keyframes hint-bob {
+  0%, 100% { transform: translateX(-50%) translateY(0) rotate(-1deg); }
+  50% { transform: translateX(-50%) translateY(-4px) rotate(-0.3deg); }
+}
+
+/* Wide windows: it fits in the HUD row, between the sound buttons and the map button */
+@media (min-width: 1100px) and (min-height: 481px) {
   .hint {
-    left: max(8px, env(safe-area-inset-left));
-    bottom: max(6px, env(safe-area-inset-bottom));
-    font-size: 12px;
-    padding: 3px 8px;
+    bottom: max(20px, env(safe-area-inset-bottom));
   }
 }
 
-/* Narrow short landscape windows where side-by-side hint + HUD would collide */
-@media (max-height: 480px) and (max-width: 560px) and (orientation: landscape) {
+@media (max-width: 840px) {
   .hint {
-    left: auto;
-    right: max(10px, env(safe-area-inset-right));
-    bottom: calc(46px + env(safe-area-inset-bottom));
-    font-size: 12.5px;
-    padding: 3px 9px;
+    font-size: 16px;
+    padding: 5px 12px;
+    bottom: calc(max(14px, env(safe-area-inset-bottom)) + 58px);
+  }
+}
+
+@media (max-width: 720px) {
+  .hint {
+    font-size: 15px;
+    bottom: calc(60px + env(safe-area-inset-bottom));
+  }
+}
+
+@media (max-width: 380px) {
+  .hint {
+    bottom: calc(52px + env(safe-area-inset-bottom));
+    font-size: 14px;
+    padding: 4px 10px;
+  }
+}
+
+@media (max-height: 480px) and (orientation: landscape) {
+  .hint {
+    bottom: calc(max(8px, env(safe-area-inset-bottom)) + 44px);
+    font-size: 13.5px;
+    padding: 4px 10px;
+  }
+}
+
+@media (max-height: 320px) and (orientation: landscape) {
+  .hint {
+    bottom: calc(max(6px, env(safe-area-inset-bottom)) + 38px);
+    font-size: 12px;
+    padding: 3px 8px;
   }
 }

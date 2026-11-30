@@ -135,6 +135,30 @@ function assert(cond, msg) {
   if (!cond) throw new Error(`Assertion failed: ${msg}`);
 }
 
+async function pressKey(key, keyCode) {
+  await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key, windowsVirtualKeyCode: keyCode });
+  await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode: keyCode });
+}
+async function click(x, y) {
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+  await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+}
+// Tap the scene's door (high up it, clear of anyone standing in front) to call another one in
+async function knockOnDoor() {
+  const st = await evalJS('window.__WORKSHOP__.getState()');
+  const { door, iso } = st.layout;
+  const p = isoProj(iso, (door.x0 + door.x1) / 2, 0, door.h * 0.8);
+  await click(p.sx * st.viewScale, p.sy * st.viewScale);
+}
+// Open the scene picker from the HUD, step the ring one place on and visit that scene
+async function visitNextScene() {
+  await evalJS('document.getElementById("btn-scene").click()');
+  await sleep(120);
+  await pressKey('ArrowRight', 39);
+  await pressKey('Enter', 13);
+}
+
 async function drag(x1, y1, x2, y2, steps = 10, delay = 15) {
   await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x1, y: y1 });
   await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: x1, y: y1, button: 'left', clickCount: 1 });
@@ -339,6 +363,7 @@ try {
   }
   assert(sVoidHeld.elves.some((e) => !e.overFloor), 'expected elf to be lifted out into the 2.5D isometric void');
   await shot('desktop-void-lift');
+  assert(!(await evalJS('window.__WORKSHOP__.isHintShown()')), 'expected the hint to go once the chaos starts');
   await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: voidTargetX, y: voidTargetY, button: 'left', clickCount: 1 });
   const sVoidDrop = await waitFor(
     (s) => s.elves.some((e) => e.voidFalling || e.z < -30) || s.casualties > sVoidHeld.casualties,
@@ -350,17 +375,19 @@ try {
   );
   await shot('desktop-action');
 
-  // Test More Elves button & verify Tidy Up button was removed in favor of autonomous elf cleanup!
-  await evalJS('document.getElementById("btn-spawn").click()');
+  // Test a tap on the door for more elves & verify Tidy Up button was removed in favor of autonomous elf cleanup!
+  await knockOnDoor();
   await sleep(150);
   const hasCleanBtn = await evalJS('Boolean(document.getElementById("btn-clean"))');
   assert(!hasCleanBtn, 'Tidy Up button should be removed');
+  assert(!(await evalJS('Boolean(document.getElementById("btn-spawn"))')), 'the spawn button should be gone: the door does it now');
 
   // 1b. Switch to Reindeer Stables via the HUD scene switcher button & test ALL stable hazards!
-  await evalJS('document.getElementById("btn-scene").click()');
+  await visitNextScene();
   await sleep(600);
   const st0 = await evalJS('window.__WORKSHOP__.getState()');
   assert(st0.sceneId === 'stables', `expected sceneId="stables", got ${st0.sceneId}`);
+  assert(await evalJS('window.__WORKSHOP__.isHintShown()'), 'expected the hint to come back on a scene switch');
   assert(st0.reindeerCount === 4 && st0.elfCount === 3, `expected 4 reindeer & 3 elves in Stables, got ${st0.reindeerCount}/${st0.elfCount}`);
   await shot('stables-initial');
 
@@ -440,7 +467,7 @@ try {
 
   // Test Barn Gate spawn button (spawns a new reindeer & opens barn gate!)
   const prevReindeer = stShock.reindeerCount;
-  await evalJS('document.getElementById("btn-spawn").click()');
+  await knockOnDoor();
   const stGate = await waitFor((s) => s.doorOpen > 0.1 || s.reindeerCount > prevReindeer, 1200);
   assert(stGate.doorOpen > 0.1 || stGate.reindeerCount > prevReindeer, 'expected barn gate to swing open and spawn a reindeer');
   await shot('stables-action');
@@ -448,7 +475,7 @@ try {
   // 1c. Switch to Mrs. Claus's Bakery via the HUD scene switcher button & test ALL bakery hazards!
   const sumBefore = (await evalJS('window.__WORKSHOP__.getSceneSummaries()')).find((x) => x.id === 'stables');
   assert(sumBefore.active, 'expected Stables to be the active scene before switching away');
-  await evalJS('document.getElementById("btn-scene").click()');
+  await visitNextScene();
   await sleep(600);
   const bk0 = await evalJS('window.__WORKSHOP__.getState()');
   assert(bk0.sceneId === 'bakery', `expected sceneId="bakery", got ${bk0.sceneId}`);
@@ -513,13 +540,13 @@ try {
 
   // Test More Cookies button (swings arched pantry door open & spawns a new gingerbread man!)
   const prevGb = bkCocoa.gingerbreadCount;
-  await evalJS('document.getElementById("btn-spawn").click()');
+  await knockOnDoor();
   const bkSpawn = await waitFor((s) => s.doorOpen > 0.1 || s.gingerbreadCount > prevGb, 1200);
   assert(bkSpawn.doorOpen > 0.1 || bkSpawn.gingerbreadCount > prevGb, 'expected pantry door to open and spawn a gingerbread man');
   await shot('bakery-action');
 
   // 1c-2. Scene switcher from Bakery -> Nutcracker Guard Hall
-  await evalJS('document.getElementById("btn-scene").click()');
+  await visitNextScene();
   await sleep(700);
   const gh0 = await evalJS('window.__WORKSHOP__.getState()');
   assert(gh0.sceneId === 'guardhall', `expected scene switch to guardhall, got ${gh0.sceneId}`);
@@ -578,13 +605,106 @@ try {
 
   // Test More Guards button (door swings open & a fresh nutcracker reports for duty)
   const prevGuards = ghShot.nutcrackerCount;
-  await evalJS('document.getElementById("btn-spawn").click()');
+  await knockOnDoor();
   const ghSpawn = await waitFor((s) => s.doorOpen > 0.1 || s.nutcrackerCount > prevGuards, 1200);
   assert(ghSpawn.doorOpen > 0.1 || ghSpawn.nutcrackerCount > prevGuards, 'expected the hall door to open and spawn a nutcracker');
 
+  // 1c-3. Scene switcher from Guard Hall -> Sleigh Hangar
+  await visitNextScene();
+  await sleep(700);
+  const hg0 = await evalJS('window.__WORKSHOP__.getState()');
+  assert(hg0.sceneId === 'hangar', `expected scene switch to hangar, got ${hg0.sceneId}`);
+  assert(hg0.snowmanCount === 5 && hg0.elfCount === 2, `expected 5 snowmen & 2 elves, got ${hg0.snowmanCount}/${hg0.elfCount}`);
+  assert(hg0.sleighState === 'parked', `expected the sleigh to start parked, got ${hg0.sleighState}`);
+  await shot('hangar-initial');
+  const hsc = hg0.viewScale;
+  const hiso = hg0.layout.iso;
+
+  // Test the sleigh: buckle a snowman into the seats, then press a second body down on the
+  // big red button -> 3… 2… 1… LIFT-OFF! Passengers climb out if nobody launches in time, and
+  // a drag can miss on a slow runner, so try a few rounds.
+  const hSleigh = hg0.layout.sleigh;
+  const seatScr = isoProj(hiso, hSleigh.seatX, hSleigh.seatY, hSleigh.seatTopZ);
+  const hConsole = hg0.layout.launchConsole;
+  const buttonScr = isoProj(hiso, hConsole.x, hConsole.y, hConsole.buttonZ + 6);
+  let hgLaunch = null;
+  let everBoarded = false;
+  for (let round = 0; round < 4; round++) {
+    const before = await evalJS('window.__WORKSHOP__.getState()');
+    if (before.sleighState !== 'parked') {
+      await pollFor((s) => s.sleighState === 'parked', 6000, 100);
+    }
+    await grabElfAndDrag(
+      (s) => s.actors.find((a) => a.species === 'snowman' && a.alive && !a.inCannon && a.overFloor) || s.actors.find((a) => !a.inCannon && a.overFloor) || s.actors[0],
+      seatScr.sx * hsc,
+      seatScr.sy * hsc,
+      { holdMs: 100 }
+    );
+    lastDrag = null;
+    const boarded = await pollFor((s) => s.sleighLoadCount > 0 || s.sleighLaunches > 0, 1500, 45);
+    if (boarded.sleighLoadCount > 0) everBoarded = true;
+    await grabElfAndDrag(
+      (s) => s.actors.find((a) => a.alive && !a.inCannon && a.overFloor && a.z < 120) || s.actors.find((a) => !a.inCannon && a.overFloor),
+      buttonScr.sx * hsc,
+      buttonScr.sy * hsc,
+      { holdMs: 420 }
+    );
+    lastDrag = null;
+    hgLaunch = await pollFor((s) => s.sleighLaunches > 0, 4200, 45);
+    if (hgLaunch.sleighLaunches > 0 && everBoarded) break;
+  }
+  assert(everBoarded, 'expected a body dropped over the seats to be buckled into the sleigh');
+  assert(hgLaunch && hgLaunch.sleighLaunches > 0, 'expected the launch button to fire the sleigh off the ramp');
+  await shot('hangar-launch');
+  const hgBack = await pollFor((s) => s.sleighState === 'parked', 7000, 100);
+  assert(hgBack.sleighState === 'parked', `expected the crane to lower a spare sleigh, got ${hgBack.sleighState}`);
+
+  // Test the conveyor + Wrap-O-Matic: a body left on the belt rides into the machine
+  const hBelt = hg0.layout.conveyor;
+  const beltScr = isoProj(hiso, hBelt.centerX, hBelt.y0 + 60, hBelt.topZ + 14);
+  let hgWrap = null;
+  for (let round = 0; round < 3; round++) {
+    await grabElfAndDrag(
+      (s) => s.actors.find((a) => a.alive && !a.inCannon && a.overFloor && a.z < 120) || s.actors.find((a) => !a.inCannon && a.overFloor),
+      beltScr.sx * hsc,
+      beltScr.sy * hsc,
+      { holdMs: 120 }
+    );
+    lastDrag = null;
+    hgWrap = await pollFor((s) => s.wrapCount > 0, 3200, 45);
+    if (hgWrap.wrapCount > 0) break;
+  }
+  assert(hgWrap && hgWrap.wrapCount > 0, 'expected the conveyor to carry a body into the Wrap-O-Matic');
+  await shot('hangar-wrapped');
+
+  // Test the magic dust tank: a dunk makes the body float
+  const hTank = hg0.layout.dustTank;
+  const tankScr = isoProj(hiso, hTank.centerX, hTank.centerY, hTank.dustZ + 8);
+  let hgDust = null;
+  for (let round = 0; round < 3; round++) {
+    await grabElfAndDrag(
+      (s) => s.actors.find((a) => a.alive && !a.inCannon && a.overFloor && a.z < 120) || s.actors.find((a) => !a.inCannon && a.overFloor),
+      tankScr.sx * hsc,
+      tankScr.sy * hsc,
+      { holdMs: 160 }
+    );
+    lastDrag = null;
+    hgDust = await pollFor((s) => s.dustDunks > 0, 1500, 45);
+    if (hgDust.dustDunks > 0) break;
+  }
+  assert(hgDust && hgDust.dustDunks > 0, 'expected a dunk in the magic dust tank');
+  await sleep(900);
+  await shot('hangar-floating');
+
+  // Test More Crew button (door swings open & a fresh snowman reports for duty)
+  const prevCrew = (await evalJS('window.__WORKSHOP__.getState()')).snowmanCount;
+  await knockOnDoor();
+  const hgSpawn = await waitFor((s) => s.doorOpen > 0.1 || s.snowmanCount > prevCrew, 1200);
+  assert(hgSpawn.doorOpen > 0.1 || hgSpawn.snowmanCount > prevCrew, 'expected the hangar door to open and spawn a snowman');
+
   // 1d. Scenes persist AND keep simulating off-screen; AND the countdown sign (physics + blood canvas)
   // is shared across every scene!
-  await evalJS('(() => { const st = window.__WORKSHOP__.getState(); document.getElementById("btn-scene").click(); })()');
+  await visitNextScene();
   await sleep(700);
   const awayState = await evalJS('window.__WORKSHOP__.getState()');
   assert(awayState.sceneId === 'workshop', `expected to cycle back to the workshop, got ${awayState.sceneId}`);
@@ -597,11 +717,58 @@ try {
     JSON.stringify(sumAway.positions) !== JSON.stringify(sumBefore.positions),
     'expected off-screen Stables actors to keep moving while visiting Bakery & Workshop'
   );
-  await evalJS('document.getElementById("btn-scene").click()');
-  await sleep(250);
+  await visitNextScene();
+  await sleep(700);
   const backState = await evalJS('window.__WORKSHOP__.getState()');
   assert(backState.sceneId === 'stables' && backState.casualties >= sumAway.casualties, 'expected to return to the same persistent Stables');
   await shot('stables-return');
+
+  // 1d-2. Scene picker: a ring of live scene cards with their names
+  const picker = async () => evalJS('window.__WORKSHOP__.getScenePicker()');
+  await evalJS('document.getElementById("btn-scene").click()');
+  await sleep(600);
+  let pk = await picker();
+  assert(pk.open && pk.focusId === 'stables', `expected the picker to open on the current scene, got ${pk.focusId}`);
+  assert(pk.cards.length === 5, `expected 5 scene cards, got ${pk.cards.length}`);
+  const hudOpacity = await evalJS('getComputedStyle(document.getElementById("hud")).opacity');
+  assert(Number(hudOpacity) < 0.05, 'expected the HUD to hide while the picker is open');
+  await shot('scene-picker');
+  // A tap on a card further round brings it to the front without visiting it
+  const sideCard = pk.cards.find((cd) => cd.id === 'bakery');
+  await click(sideCard.x + sideCard.w * 0.8, sideCard.y + sideCard.h * 0.5);
+  await sleep(600);
+  pk = await picker();
+  assert(pk.open && pk.focusId === 'bakery', `expected the tapped card to come to the front, got ${pk.focusId}`);
+  assert((await evalJS('window.__WORKSHOP__.getState()')).sceneId === 'stables', 'expected a side tap not to switch scene');
+  // Dragging turns the ring
+  const frontCard = pk.cards.find((cd) => cd.id === 'bakery');
+  const fcx = frontCard.x + frontCard.w / 2;
+  const fcy = frontCard.y + frontCard.h / 2;
+  await drag(fcx, fcy, fcx + 420, fcy, 8, 30);
+  await sleep(600);
+  pk = await picker();
+  assert(pk.open && pk.focusId !== 'bakery', 'expected a drag to turn the ring');
+  // Escape closes it and leaves the scene alone
+  await pressKey('Escape', 27);
+  await sleep(500);
+  pk = await picker();
+  assert(!pk.open && !pk.visible, 'expected Escape to close the picker');
+  assert((await evalJS('window.__WORKSHOP__.getState()')).sceneId === 'stables', 'expected Escape to keep the current scene');
+  // A tap on the front card visits it; then go back to the Stables for the tests below
+  await evalJS('document.getElementById("btn-scene").click()');
+  await sleep(500);
+  await pressKey('ArrowLeft', 37);
+  await sleep(500);
+  pk = await picker();
+  assert(pk.focusId === 'workshop', `expected Left to step back to the workshop, got ${pk.focusId}`);
+  const wsCard = pk.cards.find((cd) => cd.id === 'workshop');
+  await click(wsCard.x + wsCard.w / 2, wsCard.y + wsCard.h / 2);
+  await sleep(600);
+  assert((await evalJS('window.__WORKSHOP__.getState()')).sceneId === 'workshop', 'expected a tap on the front card to visit it');
+  assert(!(await picker()).visible, 'expected the picker to close after picking');
+  await visitNextScene();
+  await sleep(600);
+  assert((await evalJS('window.__WORKSHOP__.getState()')).sceneId === 'stables', 'expected to be back in the Stables');
 
   // 1e. Grab & ragdoll the centerpiece "CHRISTMAS RECKONING" countdown sign!
   const sgSc = backState.viewScale;
@@ -741,6 +908,12 @@ try {
   const m0 = await evalJS('window.__WORKSHOP__.getState()');
   assert(m0.isCompact && m0.elfCount === 5, `expected compact mobile layout with 5 elves, got ${m0.isCompact}/${m0.elfCount}`);
   await shot('mobile-christmas');
+  // The hint sits bottom middle, and goes by itself after a while
+  const hintBox = await evalJS('(() => { const r = document.getElementById("hint").getBoundingClientRect(); return { cx: r.left + r.width / 2, bottom: r.bottom }; })()');
+  assert(await evalJS('window.__WORKSHOP__.isHintShown()'), 'expected the hint to show on load');
+  assert(Math.abs(hintBox.cx - 195) < 8 && hintBox.bottom > 700, `expected the hint at the bottom middle, got ${JSON.stringify(hintBox)}`);
+  await sleep(9500);
+  assert(!(await evalJS('window.__WORKSHOP__.isHintShown()')), 'expected the hint to fade after a while');
 
   await cdp('Page.navigate', { url: baseUrl + '?scene=stables' });
   await sleep(800);
@@ -754,8 +927,28 @@ try {
   assert(mb0.sceneId === 'bakery' && mb0.isCompact && mb0.gingerbreadCount === 3 && mb0.elfCount === 2, `expected compact mobile bakery with 3 gingerbread & 2 chefs, got ${mb0.sceneId}/${mb0.gingerbreadCount}/${mb0.elfCount}`);
   await shot('mobile-bakery');
 
+  await cdp('Page.navigate', { url: baseUrl + '?scene=hangar' });
+  await sleep(800);
+  const mh0 = await evalJS('window.__WORKSHOP__.getState()');
+  assert(mh0.sceneId === 'hangar' && mh0.isCompact && mh0.snowmanCount === 4 && mh0.elfCount === 2, `expected compact mobile hangar with 4 snowmen & 2 elves, got ${mh0.sceneId}/${mh0.snowmanCount}/${mh0.elfCount}`);
+  await shot('mobile-hangar');
+
+  // The scene picker on a phone: every card and its name stays on screen
+  await evalJS('document.getElementById("btn-scene").click()');
+  await sleep(600);
+  const mpk = await evalJS('window.__WORKSHOP__.getScenePicker()');
+  assert(mpk.open && mpk.focusId === 'hangar' && mpk.cards.length === 5, 'expected the mobile picker to open on the hangar');
+  for (const cd of mpk.cards) {
+    assert(cd.x >= 0 && cd.x + cd.w <= 390 && cd.y >= 0 && cd.y + cd.h <= 844, `expected the ${cd.id} card to fit the phone screen`);
+  }
+  await shot('mobile-scene-picker');
+  await pressKey('ArrowRight', 39);
+  await pressKey('Enter', 13);
+  await sleep(600);
+  assert((await evalJS('window.__WORKSHOP__.getState()')).sceneId === 'workshop', 'expected the mobile picker to wrap round to the workshop');
+
   assert(errors.length === 0, `Browser errors:\n${errors.join('\n')}`);
-  console.log('Smoke test passed (Workshop + Stables + Bakery + Guard Hall, desktop + mobile, zero errors).');
+  console.log('Smoke test passed (Workshop + Stables + Bakery + Guard Hall + Sleigh Hangar, desktop + mobile, zero errors).');
 } finally {
   if (errors.length) console.error('Browser errors:\n' + errors.join('\n'));
   ws.close();

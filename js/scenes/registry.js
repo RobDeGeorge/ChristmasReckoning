@@ -1,10 +1,11 @@
 // North Pole Scene Registry:
-// Add new isometric scenes here so main.js and the HUD switcher discover them automatically!
+// Add new isometric scenes here so main.js and the scene picker discover them automatically!
 
 import { WorkshopScene } from './workshopScene.js';
 import { StablesScene } from './stablesScene.js';
 import { BakeryScene } from './bakeryScene.js';
 import { GuardHallScene } from './guardHallScene.js';
+import { HangarScene } from './hangarScene.js';
 
 export const SCENE_CATALOG = [
   {
@@ -29,8 +30,13 @@ export const SCENE_CATALOG = [
     id: 'guardhall',
     name: 'Nutcracker Guard Hall',
     shortName: 'Guard Hall',
-    tinyName: 'Hall',      // used on the scene button when the HUD is narrow
     create: () => new GuardHallScene(),
+  },
+  {
+    id: 'hangar',
+    name: 'Sleigh Hangar',
+    shortName: 'Hangar',
+    create: () => new HangarScene(),
   },
 ];
 

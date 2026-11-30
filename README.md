@@ -19,6 +19,12 @@
   - **Bass Drum**: Land something on the skin and every soldier still standing falls in around the drum and salutes.
   - **Wood Lathe, Walnut Bin & Paint Vats**: The lathe shaves and snaps limbs, the walnut bin rattles, and a dunk in the red, green, blue, gold or purple vat repaints a soldier's uniform, an elf's tunic and hat, or a penguin's scarf and Santa hat.
   - **A nutcracker is a tool**: Hold one by the body and his jaw cracks walnuts in the bin, or bites whoever his head is pressed against.
+- **Sleigh Hangar** (`?scene=hangar`): A snowman ground crew in hi-vis vests and ear defenders shuffle from post to post waving marshalling batons. Snow crumbles instead of bleeding, and melts instead of burning.
+  - **Sleigh, Launch Rail & Rocket Booster**: Drop up to four bodies (or torn-off parts) into the seats, then hit the big red **LAUNCH** button: land something on it, or hold the part you are gripping down on it. After a `3… 2… 1…` countdown, with the crew lined up waving it off, the booster fires the sleigh down the rail and off the ramp, throwing every passenger out past the edge of the floor. Anything on the rail ahead gets `SLEIGHED!`, anything behind gets torched by the exhaust, and the crane lowers a spare sleigh afterwards. Passengers nobody launches climb back out after a while.
+  - **Pilot Flame**: The booster's pilot light, at the nozzle behind the parked sleigh, is the hangar's open fire. It sets elves alight and melts snowmen.
+  - **Conveyor & Wrap-O-Matic**: Leave a body on the belt and it rides into the machine, comes out `GIFT WRAPPED!` with a bow on, and is flung at the sleigh's seats.
+  - **De-Icing Gantry**: Anything under the nozzle is hosed with hot de-icer, which puts out fires and melts snowmen.
+  - **Magic Dust Tank**: A dunk sends a body floating up, up and out of the top of the hangar, until the dust wears off and it comes all the way back down.
 - **Comic book flair & procedural Web Audio**: Head-tracking speech bubbles, punchy comic onomatopoeia (`BONK!`, `SPLAT!`, `CRUNCH!`, `WHAM!`, `RIP!`, `POP!`, `BZZZT!`, `CRISPY!`, `SKEWERED!`), persistent isometric floor/wall/sign blood splatters, a hidden-until-first-kill swinging **Workshop Incidents** counter, procedural sound effects, and an optional music-box *Deck the Halls* toggle.
 - **Desktop & mobile ready**: Responsive portrait and landscape phone layouts, generous touch targets, and **2-finger multi-touch** support so you can grab two limbs on a touchscreen and pull them apart.
 
@@ -49,13 +55,14 @@ node tools/smoke.mjs
 ## Repository layout
 
 ```text
-index.html        Main page, HUD controls, scene switcher, and metadata
+index.html        Main page, HUD controls, scene picker layer, and metadata
 style.css         Responsive desktop & mobile wooden HUD styling
 js/
+  sceneCarousel.js  Scene picker: a ring of live scene cards to scroll through and pick from
   main.js         Multi-scene 120 Hz loop, 2.5D grabbing, mass-weighted actor collisions
   physics.js      Isometric projection, 3D Verlet helpers, 2-bone IK & swinging sign
   blood.js        Persistent floor/wall/door/sign splatters, drips, 3D particles & comic popups
-  audio.js        Procedural Web Audio SFX & music-box Deck the Halls / Jingle Bells / Sugar Plum Fairy / Good King Wenceslas
+  audio.js        Procedural Web Audio SFX & music-box Deck the Halls / Jingle Bells / Sugar Plum Fairy / Good King Wenceslas / We Wish You a Merry Christmas
   countdown.js    Local Christmas countdown + ?now= preview override
   actors/
     ragdoll.js      Shared 3D Verlet ragdoll physics, tearing, severing & damage base class
@@ -64,14 +71,16 @@ js/
     gingerbread.js  Brittle-limb ragdoll gingerbread man, icing trim, gumdrops & oven hardening
     penguin.js      Sign-cleaning penguins in Santa hats
     nutcracker.js   Stiff wooden nutcracker soldier: patrol drill, salute, working jaw & splinters
+    snowman.js      Three-snowball ground crew: marshalling batons, powder instead of blood & melting
   scenes/
     baseScene.js      Shared isometric framing, backdrop, countdown sign & casualty plaque
     workshopScene.js  Santa's Workshop diorama, hazards, stations & hiding spots
     stablesScene.js   Reindeer Stables diorama (icicles, hay bays, lantern, light poles & gate)
     bakeryScene.js    Mrs. Claus's Bakery diorama (brick oven, stand mixer, dough sheeter & cocoa vat)
     guardHallScene.js Nutcracker Guard Hall diorama (giant statue, cannon, candelabra, drum, lathe, walnuts & paint vats)
-    registry.js       Pluggable North Pole scene catalog (?scene=stables, ?scene=bakery, ?scene=guardhall)
-tools/smoke.mjs   Zero-dependency headless Chrome smoke test (Workshop + Stables + Bakery + Guard Hall, desktop + mobile)
+    hangarScene.js    Sleigh Hangar diorama (launchable sleigh, rocket booster, conveyor, Wrap-O-Matic, de-icer & magic dust)
+    registry.js       Pluggable North Pole scene catalog (?scene=stables, ?scene=bakery, ?scene=guardhall, ?scene=hangar)
+tools/smoke.mjs   Zero-dependency headless Chrome smoke test (Workshop + Stables + Bakery + Guard Hall + Sleigh Hangar, desktop + mobile)
 .github/workflows/site.yml  CI smoke test and GitHub Pages deployment
 ```
 

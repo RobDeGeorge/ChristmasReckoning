@@ -24,14 +24,6 @@
   <canvas id="workshop" aria-label="Santa's Workshop interactive 2.5D isometric Christmas countdown"></canvas>
 
   <div id="hud" class="hud" role="toolbar" aria-label="Workshop controls">
-    <button id="btn-scene" class="wood-btn scene-btn" type="button" title="Switch North Pole location">
-      <svg class="btn-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 3h2v18h-2Z" fill="#8e5628" stroke="#2a1710" stroke-width="1.8" stroke-linejoin="round"/><path d="M4 5.5h13l3 2.5-3 2.5H4Z" fill="#d9382e" stroke="#2a1710" stroke-width="1.8" stroke-linejoin="round"/><path d="M20 11.5H7l-3 2.5 3 2.5h13Z" fill="#3c9a4c" stroke="#2a1710" stroke-width="1.8" stroke-linejoin="round"/></svg>
-      <span class="btn-label">Stables</span>
-    </button>
-    <button id="btn-spawn" class="wood-btn" type="button" title="Ring bell for another elf">
-      <svg class="btn-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a2 2 0 0 0-2 2v.4A6 6 0 0 0 6 11v4l-2 2.5h16L18 15v-4a6 6 0 0 0-4-5.6V5a2 2 0 0 0-2-2Zm0 18a2.5 2.5 0 0 0 2.4-1.8H9.6A2.5 2.5 0 0 0 12 21Z" fill="#f4c542" stroke="#2a1710" stroke-width="2" stroke-linejoin="round"/></svg>
-      <span class="btn-label">More Elves</span>
-    </button>
     <button id="btn-music" class="wood-btn" type="button" title="Toggle cozy workshop tune" aria-pressed="false">
       <svg class="btn-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l11-2v12" fill="none" stroke="#2a1710" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6.5" cy="18" r="2.8" fill="#d9382e" stroke="#2a1710" stroke-width="2"/><circle cx="17.5" cy="16" r="2.8" fill="#3c9a4c" stroke="#2a1710" stroke-width="2"/></svg>
       <span class="btn-label">Tune: Off</span>
@@ -40,7 +32,13 @@
       <svg id="icon-sfx" class="btn-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h4.5L14 5v14l-5.5-4.5H4Z" fill="#fff5e1" stroke="#2a1710" stroke-width="2.2" stroke-linejoin="round"/><path id="icon-sfx-waves" d="M17.5 8.5a5 5 0 0 1 0 7M20 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="#2a1710" stroke-width="2.2" stroke-linecap="round"/><path id="icon-sfx-mute" d="M17 9l5 6M22 9l-5 6" fill="none" stroke="#d9382e" stroke-width="2.5" stroke-linecap="round" style="display:none"/></svg>
       <span class="btn-label">SFX: On</span>
     </button>
+    <button id="btn-scene" class="wood-btn scene-btn" type="button" title="Choose a North Pole location" aria-haspopup="dialog">
+      <svg class="btn-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 6.5 9 4l6 2.5L21.5 4v13.5L15 20l-6-2.5L2.5 20Z" fill="#fff5e1" stroke="#2a1710" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 4v13.5M15 6.5V20" fill="none" stroke="#2a1710" stroke-width="1.4" opacity="0.55"/><path d="M5.2 15.2c1.6-2.6 3.4-1.2 4.8-2.6s1.6-3.2 3.4-3.4" fill="none" stroke="#3c8c4a" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="0.2 3"/><path d="m16.2 8.2 3 3m0-3-3 3" fill="none" stroke="#d9382e" stroke-width="2.2" stroke-linecap="round"/></svg>
+      <span class="btn-label">North Pole</span>
+    </button>
   </div>
+
+  <div id="scene-picker" class="scene-picker" role="dialog" aria-modal="true" aria-label="Choose a location" hidden></div>
 
   <div id="hint" class="hint" aria-hidden="true">
     psst… you can pick up the elves

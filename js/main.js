@@ -20,6 +20,7 @@ import { WorkshopAudio } from './audio.js';
 import { resolveFloorPoint } from './actors/ragdoll.js';
 import { Penguin } from './actors/penguin.js';
 import { SCENE_CATALOG, getInitialSceneId } from './scenes/registry.js';
+import { SceneCarousel } from './sceneCarousel.js';
 
 const BASE_W = 1280;
 const BASE_H = 720;
@@ -29,15 +30,24 @@ const canvas = document.getElementById('workshop');
 const ctx = canvas.getContext('2d');
 const hintEl = document.getElementById('hint');
 const btnScene = document.getElementById('btn-scene');
-const btnSpawn = document.getElementById('btn-spawn');
 const btnMusic = document.getElementById('btn-music');
 const btnSfx = document.getElementById('btn-sfx');
+const pickerEl = document.getElementById('scene-picker');
 
 let worldW = BASE_W;
 let worldH = BASE_H;
 let viewScale = 1;
+let viewW = BASE_W; // canvas size in CSS pixels
+let viewH = BASE_H;
 let dpr = Math.min(window.devicePixelRatio || 1, 2);
-let hasEverGrabbed = false;
+
+// The "psst…" nudge shows for a while, goes as soon as chaos starts, and comes back on a scene
+// switch or once the room has been quiet for a while.
+const HINT_SHOW_SECONDS = 9;
+const HINT_IDLE_SECONDS = 30;
+let hintTimeLeft = HINT_SHOW_SECONDS;
+let hintCalmTime = 0;
+let hintAboutDoor = false; // which of the two tips it is showing: picking up, or the door
 
 const audio = new WorkshopAudio();
 
@@ -125,11 +135,6 @@ function getOrCreateSceneState(sceneId) {
   return st;
 }
 
-function getNextSceneSpec() {
-  const idx = SCENE_CATALOG.findIndex((s) => s.id === activeState.id);
-  return SCENE_CATALOG[(idx + 1) % SCENE_CATALOG.length];
-}
-
 function raiseThreat(seconds = 10) {
   if (!simState) return;
   simState.threat = Math.max(simState.threat, seconds);
@@ -139,7 +144,6 @@ function syncHudLabels() {
   if (!activeState) return;
   const { scene } = activeState;
   const narrow = window.innerWidth <= 840;
-  const nextSpec = getNextSceneSpec();
 
   // Each label reserves room for every text it can ever show (all scenes, both toggle states),
   // so the buttons keep one size and never shift when the wording changes.
@@ -148,20 +152,6 @@ function syncHudLabels() {
     label.textContent = text;
     label.dataset.sizer = [...new Set(allTexts)].join('\n');
   };
-  const scenes = [...sceneStates.values()].map((st) => st.scene);
-  if (!scenes.includes(scene)) scenes.push(scene);
-
-  if (btnScene) {
-    const sceneLabel = (spec) => (narrow && spec.tinyName) || spec.shortName;
-    setLabel(btnScene, sceneLabel(nextSpec), SCENE_CATALOG.map(sceneLabel));
-    btnScene.title = `Visit ${nextSpec.name}`;
-  }
-  setLabel(
-    btnSpawn,
-    narrow ? scene.spawnLabelShort : scene.spawnLabel,
-    scenes.map((sc) => (narrow ? sc.spawnLabelShort : sc.spawnLabel)),
-  );
-  btnSpawn.title = scene.spawnLabel;
   setLabel(
     btnMusic,
     narrow ? 'Tune' : (audio.musicEnabled ? 'Tune: On' : 'Tune: Off'),
@@ -173,8 +163,37 @@ function syncHudLabels() {
     narrow ? ['SFX', 'Muted'] : ['SFX: On', 'SFX: Off'],
   );
 
-  if (hintEl && !hasEverGrabbed) {
-    hintEl.textContent = scene.hintText;
+  hintEl.textContent = hintAboutDoor ? scene.doorHintText : scene.hintText;
+}
+
+// Each time the hint comes back by itself it swaps between its two tips; a scene switch starts
+// again with the first.
+function showHint(aboutDoor = !hintAboutDoor) {
+  hintAboutDoor = aboutDoor;
+  hintEl.textContent = aboutDoor ? activeState.scene.doorHintText : activeState.scene.hintText;
+  hintTimeLeft = HINT_SHOW_SECONDS;
+  hintCalmTime = 0;
+  hintEl.classList.remove('hidden');
+}
+
+function hideHint() {
+  hintTimeLeft = 0;
+  hintCalmTime = 0;
+  hintEl.classList.add('hidden');
+}
+
+function updateHint(dt) {
+  if (scenePicker.visible) return;
+  const chaos = grabs.size > 0 || signGrabs.size > 0 || activeState.threat > 0.5;
+  if (chaos) {
+    if (hintTimeLeft > 0) hideHint();
+    hintCalmTime = 0;
+  } else if (hintTimeLeft > 0) {
+    hintTimeLeft -= dt;
+    if (hintTimeLeft <= 0) hideHint();
+  } else {
+    hintCalmTime += dt;
+    if (hintCalmTime >= HINT_IDLE_SECONDS) showHint();
   }
 }
 
@@ -182,7 +201,7 @@ function switchScene(sceneId) {
   const next = getOrCreateSceneState(sceneId);
   if (next === activeState) return;
   releaseAllGrabs();
-  canvas.classList.remove('can-grab', 'grabbing');
+  canvas.classList.remove('can-grab', 'can-knock', 'grabbing');
 
   activeState = next;
   simState = next;
@@ -211,6 +230,7 @@ function switchScene(sceneId) {
     pointerState.inRoom = fl.x >= -12 && fl.x <= next.layout.iso.roomW + 12 && fl.y >= -12 && fl.y <= next.layout.iso.roomD + 12;
   }
   syncHudLabels();
+  showHint(false);
 }
 
 // Lay a scene out for the current viewport and keep its actors inside the (possibly resized) room
@@ -278,7 +298,7 @@ function computeViewport() {
   let hudBottomWorld = 32;
   if (counterOnly) {
     releaseAllGrabs();
-    canvas.classList.remove('can-grab', 'grabbing');
+    canvas.classList.remove('can-grab', 'can-knock', 'grabbing');
     viewScale = Math.max(0.18, Math.min((vw - 20) / 460, (vh - 24) / 172, 1.35));
     worldW = vw / viewScale;
     worldH = vh / viewScale;
@@ -298,6 +318,10 @@ function computeViewport() {
   }
   viewportCounterOnly = counterOnly;
   viewportHudBottomWorld = hudBottomWorld;
+  viewW = vw;
+  viewH = vh;
+  // The HUD (and with it the way into the picker) is gone in counter-only mode
+  if (counterOnly) scenePicker.close(true);
 
   // Only touch the backing store when the size really changed (resizing clears + reallocates it)
   const cw = Math.round(vw * dpr);
@@ -602,6 +626,21 @@ function nearestSignPenguinPoint(wx, wy, isTouch = false, excludeSet = null) {
   return best;
 }
 
+// Is this world point on the scene's door? The door is in the back-right wall (the y = 0 plane),
+// so the point maps straight onto that wall: along it, and up it.
+function isOnDoor(wx, wy) {
+  const { layout } = activeState;
+  const { door, iso } = layout;
+  if (!door || layout.counterOnly) return false;
+  const along = (wx - iso.originX) / iso.isoX;
+  const up = iso.originY + along * iso.isoY - wy;
+  if (along < door.x0 || along > door.x1 || up < 0 || up > door.h) return false;
+  if (door.shape !== 'arch') return true;
+  const r = (door.x1 - door.x0) / 2;
+  const overSpring = up - (door.h - r);
+  return overSpring <= 0 || Math.hypot(along - (door.x0 + door.x1) / 2, overSpring) <= r;
+}
+
 function onPointerDown(ev) {
   audio.unlock();
   const { layout, fx, scares, sign } = activeState;
@@ -649,13 +688,8 @@ function onPointerDown(ev) {
       });
       audio.playSignGrab();
 
-      canvas.classList.remove('can-grab');
+      canvas.classList.remove('can-grab', 'can-knock');
       canvas.classList.add('grabbing');
-
-      if (!hasEverGrabbed) {
-        hasEverGrabbed = true;
-        hintEl.classList.add('hidden');
-      }
       return;
     }
 
@@ -663,9 +697,16 @@ function onPointerDown(ev) {
       return;
     }
 
-    // 3. Finally check actors in the 3D room
+    // 3. Then actors in the 3D room
     hit = nearestPoint(pos.x, pos.y, isTouch, heldPts);
-    if (!hit) return;
+    // 4. A tap on the door (with nobody in the way) calls another one in through it
+    if (!hit) {
+      if (isOnDoor(pos.x, pos.y)) {
+        ev.preventDefault();
+        activeState.scene.spawnActorFromDoor(activeState.actors, layout, fx, audio, true);
+      }
+      return;
+    }
   }
 
   ev.preventDefault();
@@ -695,13 +736,8 @@ function onPointerDown(ev) {
     scrVy: 0,
   });
 
-  canvas.classList.remove('can-grab');
+  canvas.classList.remove('can-grab', 'can-knock');
   canvas.classList.add('grabbing');
-
-  if (!hasEverGrabbed) {
-    hasEverGrabbed = true;
-    hintEl.classList.add('hidden');
-  }
 }
 
 function updatePointerFloor(pos) {
@@ -728,6 +764,7 @@ function updatePointerFloor(pos) {
 }
 
 function onPointerMove(ev) {
+  if (scenePicker.visible) return; // the scene picker has the pointer
   const pos = clientToWorld(ev.clientX, ev.clientY);
   updatePointerFloor(pos);
   const sgr = signGrabs.get(ev.pointerId);
@@ -782,6 +819,7 @@ function onPointerMove(ev) {
       onSign ||
       Boolean(nearestPoint(pos.x, pos.y, false));
     canvas.classList.toggle('can-grab', hover);
+    canvas.classList.toggle('can-knock', !hover && isOnDoor(pos.x, pos.y));
   }
 }
 
@@ -948,15 +986,9 @@ if (btnScene) {
   btnScene.addEventListener('click', () => {
     audio.unlock();
     audio.playBell();
-    const next = getNextSceneSpec();
-    switchScene(next.id);
+    scenePicker.open();
   });
 }
-
-btnSpawn.addEventListener('click', () => {
-  audio.unlock();
-  activeState.scene.spawnActorFromButton(activeState.actors, activeState.layout, activeState.fx, audio, true);
-});
 
 btnMusic.addEventListener('click', () => {
   const next = !audio.musicEnabled;
@@ -1110,10 +1142,11 @@ function simulateScene(st, dt, t, steps) {
   scene.autoMaintainPopulation(dt, st.actors, layout, fx, sfx, st);
 }
 
-function render(time, st = activeState, c = ctx, scale = dpr * viewScale) {
+// (ox, oy) is where the scene's top-left corner goes on the target, in device pixels
+function render(time, st = activeState, c = ctx, scale = dpr * viewScale, ox = 0, oy = 0) {
   const { scene, layout, fx, actors, sign } = st;
   c.save();
-  c.setTransform(scale, 0, 0, scale, 0, 0);
+  c.setTransform(scale, 0, 0, scale, ox, oy);
 
   if (layout.counterOnly) {
     scene.renderBackdrop(c, layout, time);
@@ -1218,6 +1251,29 @@ function warmHiddenScenes(t) {
     if (st !== activeState) render(t, st, warmCtx, scale);
   }
 }
+
+// ---- Scene picker ----
+// The scene button opens a ring of every location, each shown live (they all keep simulating
+// anyway), to scroll through and pick from.
+const scenePicker = new SceneCarousel({
+  specs: SCENE_CATALOG,
+  overlay: pickerEl,
+  getActiveId: () => activeState.id,
+  drawScene: (c, id, time, x, y, w) => render(time, sceneStates.get(id), c, w / worldW, x, y),
+  onChoose: (id) => {
+    if (id !== activeState.id) audio.playBell();
+    switchScene(id);
+  },
+  onOpenChange: (open) => {
+    document.body.classList.toggle('picking-scene', open);
+    if (!open) return;
+    releaseAllGrabs();
+    canvas.classList.remove('can-grab', 'can-knock', 'grabbing');
+    pointerState.active = false;
+    pointerState.inRoom = false;
+    pointerState.speed = 0;
+  },
+});
 
 // ---- Boot ----
 for (const spec of SCENE_CATALOG) getOrCreateSceneState(spec.id);
@@ -1341,8 +1397,10 @@ function frame(ms) {
   sfx = audio;
 
   updateSignPenguins(dt, t);
+  updateHint(dt);
 
-  render(t);
+  if (scenePicker.visible) scenePicker.draw(ctx, t, dt, viewW, viewH, dpr);
+  else render(t);
   warmHiddenScenes(t);
   requestAnimationFrame(frame);
 }
@@ -1352,6 +1410,10 @@ requestAnimationFrame(frame);
 // Diagnostic hook for automated testing/inspection (backward-compatible + multi-scene!)
 window.__WORKSHOP__ = {
   setScene: (id) => switchScene(id),
+  openScenePicker: () => scenePicker.open(),
+  closeScenePicker: () => scenePicker.close(),
+  getScenePicker: () => scenePicker.getDiagnostics(),
+  isHintShown: () => !hintEl.classList.contains('hidden'),
   getScenes: () => SCENE_CATALOG.map((s) => ({ id: s.id, name: s.name })),
   // Helper for automated tests to fast-forward calm idle time across scenes
   fastForwardCalm: (seconds = 6.0) => {
@@ -1366,6 +1428,8 @@ window.__WORKSHOP__ = {
         e.onFire = false;
         e.shockTimer = 0;
         e.fear = 0;
+        if (e.floatT > 0) e.floatT = 0;      // magic dust (Sleigh Hangar)
+        if (e.heatT > 0) e.heatT = 0;        // melting snowmen
         e.hp = Math.max(e.hp, e.maxHp);
         for (const pt of e.p) {
           pt.bleedTimer = 0;
@@ -1423,6 +1487,7 @@ window.__WORKSHOP__ = {
         onFire: e.onFire,
         inChimney: e.inChimney,
         inOven: e.inOven,
+        inCannon: e.inCannon,
         shockTimer: Number(e.shockTimer.toFixed(2)),
         crushedFlat: e.crushedFlat,
         windowExited: e.windowExited,
@@ -1445,6 +1510,7 @@ window.__WORKSHOP__ = {
     const gingerbreadActors = mappedActors.filter((a) => a.species === 'gingerbread');
     const penguinActors = mappedActors.filter((a) => a.species === 'penguin');
     const nutcrackerActors = mappedActors.filter((a) => a.species === 'nutcracker');
+    const snowmanActors = mappedActors.filter((a) => a.species === 'snowman');
     const mappedSignPenguins = sharedSignPenguins.map((p) => {
       const hs = isoToScreen(layout.iso, p.head.x, p.head.y, p.head.z);
       const cs = isoToScreen(layout.iso, p.centerX, p.centerY, p.centerZ);
@@ -1477,6 +1543,7 @@ window.__WORKSHOP__ = {
       gingerbreadCount: gingerbreadActors.length,
       penguinCount: penguinActors.length,
       nutcrackerCount: nutcrackerActors.length,
+      snowmanCount: snowmanActors.length,
       signPenguinCount: sharedSignPenguins.length,
       signMessCount: sharedSignSurface.messes.length,
       globalCalmTimer: Number(globalCalmTimer.toFixed(2)),

@@ -23,7 +23,6 @@ export class BakeryScene extends BaseIsoScene {
       plaqueTitle: 'KITCHEN VIOLATIONS',
       hintText: 'psst… you can pick up the chefs & gingerbread men',
       spawnLabel: 'More Cookies',
-      spawnLabelShort: 'Cookies',
       musicTheme: 'bakery',
     });
 
@@ -492,7 +491,7 @@ export class BakeryScene extends BaseIsoScene {
     actors.push(chef);
   }
 
-  spawnActorFromButton(actors, layout, fx, audio, ringBell = true) {
+  spawnActorFromDoor(actors, layout, fx, audio, ringBell = true) {
     this.spawnGingerbreadFromDoor(actors, layout, fx, audio, ringBell);
   }
 

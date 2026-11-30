@@ -19,8 +19,9 @@ export class BaseIsoScene {
     this.shortName = meta.shortName ?? 'North Pole';
     this.plaqueTitle = meta.plaqueTitle ?? 'NORTH POLE INCIDENTS';
     this.hintText = meta.hintText ?? 'psst… you can pick them up';
-    this.spawnLabel = meta.spawnLabel ?? 'Spawn';
-    this.spawnLabelShort = meta.spawnLabelShort ?? 'Spawn';
+    // What a tap on the door brings (also worded into the second hint)
+    this.spawnLabel = meta.spawnLabel ?? 'More';
+    this.doorHintText = meta.doorHintText ?? `psst… tap the door for ${this.spawnLabel.toLowerCase()}`;
     this.musicTheme = meta.musicTheme ?? 'workshop';
 
     this.snowflakes = [];
@@ -437,6 +438,105 @@ export class BaseIsoScene {
         pt.z += best[3] * push; pt.pz += best[3] * push;
       }
     }
+  }
+
+  // ---- Shared prop-drawing helpers ----
+  // Outline of an arched doorway `w` wide and `h` tall; `map(u, z)` places each point
+  _archPoints(x0, w, h, map) {
+    const archStartZ = h - w * 0.48;
+    const pts = [map(0, 0), map(0, archStartZ)];
+    for (let i = 1; i < 12; i++) {
+      const a = Math.PI * (1 - i / 12);
+      pts.push(map(w * (0.5 + 0.5 * Math.cos(a)), archStartZ + (h - archStartZ) * Math.sin(a)));
+    }
+    pts.push(map(w, archStartZ), map(w, 0));
+    return pts;
+  }
+
+  // Small rounded name plate lying on a +Y facing side of a prop
+  _drawFaceLabel(ctx, iso, x, y, z, text, width, color, fontPx = 9) {
+    const pl = isoToScreen(iso, x, y, z);
+    ctx.save();
+    ctx.translate(pl.sx, pl.sy);
+    ctx.rotate(Math.atan2(iso.isoY, iso.isoX));
+    ctx.fillStyle = '#fff5e0'; ctx.strokeStyle = INK; ctx.lineWidth = 1.9;
+    ctx.beginPath(); ctx.roundRect(-width / 2, -8, width, 16, 4); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = color; ctx.font = `700 ${fontPx}px Fredoka, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(text, 0, 0.5);
+    ctx.restore();
+  }
+
+  // Convex outline of a set of screen points (used for round barrels and tapered tubes)
+  _hull(pts) {
+    const p = pts.slice().sort((u, v) => u[0] - v[0] || u[1] - v[1]);
+    const cross = (o, u, v) => (u[0] - o[0]) * (v[1] - o[1]) - (u[1] - o[1]) * (v[0] - o[0]);
+    const lower = [];
+    for (const q of p) {
+      while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], q) <= 0) lower.pop();
+      lower.push(q);
+    }
+    const upper = [];
+    for (let i = p.length - 1; i >= 0; i--) {
+      const q = p[i];
+      while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], q) <= 0) upper.pop();
+      upper.push(q);
+    }
+    return lower.slice(0, -1).concat(upper.slice(0, -1));
+  }
+
+  // World point on a tube: `a` runs along the axis, `off` is sideways from the fixed coordinate.
+  // `axis` is 'x', 'y', or a frame object { w(a, off) -> {x, y} } for tubes at any angle.
+  _axisPt(iso, axis, fixed, a, off, z) {
+    if (typeof axis === 'object') {
+      const w = axis.w(a, fixed + off);
+      return isoToScreen(iso, w.x, w.y, z);
+    }
+    return axis === 'x' ? isoToScreen(iso, a, fixed + off, z) : isoToScreen(iso, fixed + off, a, z);
+  }
+
+  // Upright block with any four-cornered footprint: draws the sides that face the viewer, then the top
+  _drawPrism(ctx, iso, corners, z0, z1, colors, lw = 2.4) {
+    const mx = corners.reduce((t, c) => t + c.x, 0) / corners.length;
+    const my = corners.reduce((t, c) => t + c.y, 0) / corners.length;
+    for (let i = 0; i < corners.length; i++) {
+      const p = corners[i], q = corners[(i + 1) % corners.length];
+      const nx = (p.x + q.x) * 0.5 - mx;
+      const ny = (p.y + q.y) * 0.5 - my;
+      if (nx + ny <= 0.01) continue;
+      this._poly(ctx, iso, [[p.x, p.y, z0], [q.x, q.y, z0], [q.x, q.y, z1], [p.x, p.y, z1]], nx > ny ? colors.right : colors.left, INK, lw);
+    }
+    this._poly(ctx, iso, corners.map((c) => [c.x, c.y, z1]), colors.top, INK, lw);
+  }
+
+  // Round (optionally tapered) tube along the X or Y axis, from (a0, z0, radius r0) to (a1, z1, radius r1)
+  _drawTube(ctx, iso, axis, fixed, a0, z0, r0, a1, z1, r1, fill, lw = 2.4) {
+    const pts = [];
+    for (const [a, z, r] of [[a0, z0, r0], [a1, z1, r1]]) {
+      for (let k = 0; k < 20; k++) {
+        const ang = (k / 20) * Math.PI * 2;
+        const sp = this._axisPt(iso, axis, fixed, a, Math.cos(ang) * r, z + Math.sin(ang) * r);
+        pts.push([sp.sx, sp.sy]);
+      }
+    }
+    const hull = this._hull(pts);
+    ctx.beginPath();
+    hull.forEach((q, i) => (i === 0 ? ctx.moveTo(q[0], q[1]) : ctx.lineTo(q[0], q[1])));
+    ctx.closePath();
+    ctx.fillStyle = fill; ctx.fill();
+    if (lw > 0) { ctx.strokeStyle = INK; ctx.lineWidth = lw; ctx.lineJoin = 'round'; ctx.stroke(); }
+  }
+
+  // Flat disc across the axis (the end of a tube, or a wheel) at axis position `a`
+  _drawDisc(ctx, iso, axis, fixed, a, z, r, fill, lw = 2) {
+    ctx.beginPath();
+    for (let k = 0; k <= 28; k++) {
+      const ang = (k / 28) * Math.PI * 2;
+      const sp = this._axisPt(iso, axis, fixed, a, Math.cos(ang) * r, z + Math.sin(ang) * r);
+      if (k === 0) ctx.moveTo(sp.sx, sp.sy); else ctx.lineTo(sp.sx, sp.sy);
+    }
+    ctx.closePath();
+    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+    if (lw > 0) { ctx.strokeStyle = INK; ctx.lineWidth = lw; ctx.lineJoin = 'round'; ctx.stroke(); }
   }
 
   // Overridable scene hooks

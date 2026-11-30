@@ -375,6 +375,64 @@ export class WorkshopAudio {
     tap.stop(now + 0.08);
   }
 
+  // Launch console countdown pip
+  playBeep(freq = 660) {
+    if (!this._canPlaySfx()) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(freq, now);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.07, now + 0.01);
+    g.gain.setValueAtTime(0.07, now + 0.09);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.17);
+  }
+
+  // Rocket booster: a long filtered-noise roar that opens up and then tears away into the distance
+  playRocketRoar() {
+    if (!this._canPlaySfx() || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const dur = 1.6;
+
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    noise.loop = true;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(240, now);
+    filter.frequency.exponentialRampToValueAtTime(2600, now + 0.5);
+    filter.frequency.exponentialRampToValueAtTime(500, now + dur);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.001, now);
+    ng.gain.linearRampToValueAtTime(0.3, now + 0.12);
+    ng.gain.setValueAtTime(0.3, now + 0.6);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    noise.connect(filter);
+    filter.connect(ng);
+    ng.connect(this.ctx.destination);
+    noise.start(now);
+    noise.stop(now + dur + 0.05);
+
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(58, now);
+    osc.frequency.exponentialRampToValueAtTime(150, now + 0.7);
+    osc.frequency.exponentialRampToValueAtTime(90, now + dur);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.12, now + 0.1);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + dur + 0.05);
+  }
+
   // Tactile hollow wood clack + rope creak when grabbing the countdown sign
   playSignGrab() {
     if (!this._canPlaySfx()) return;
@@ -1354,13 +1412,36 @@ export class WorkshopAudio {
       79, null, null, null, 84, null, null, null,
       79, null, null, null, null, null, null, null,
     ];
+    // "We Wish You a Merry Christmas": a cheerful send-off for the Sleigh Hangar
+    const weWishYou = [
+      74, null,
+      79, null, 79, 81, 79, 78,
+      76, null, 76, null, 76, null,
+      81, null, 81, 83, 81, 79,
+      78, null, 74, null, 74, null,
+      83, null, 83, 84, 83, 81,
+      79, null, 76, null, 74, 74,
+      76, null, 81, null, 78, null,
+      79, null, null, null, 74, null,
+      79, null, 79, null, 79, null,
+      78, null, null, null, 78, null,
+      79, null, 78, null, 76, null,
+      74, null, null, null, 81, null,
+      83, null, 81, null, 79, null,
+      86, null, 74, null, 74, 74,
+      76, null, 81, null, 78, null,
+      79, null, null, null, null, null,
+      null, null,
+    ];
     const melody = this.musicTheme === 'stables'
       ? jingleBells
       : this.musicTheme === 'bakery'
         ? sugarPlumFairy
         : this.musicTheme === 'guardhall'
           ? goodKingWenceslas
-          : deckTheHalls;
+          : this.musicTheme === 'hangar'
+            ? weWishYou
+            : deckTheHalls;
     this.musicTimer = window.setInterval(() => {
       if (!this.musicEnabled) return;
       const note = melody[this.musicStep % melody.length];
