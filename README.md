@@ -1,61 +1,118 @@
 # Christmas Reckoning
 
-**www.ChristmasReckoning.com** is an interactive 2.5D isometric Santa's Workshop Christmas countdown built with pure HTML5 Canvas, zero runtime dependencies, and a custom 120 Hz 3D Verlet ragdoll physics engine.
+A Christmas countdown set in a very breakable North Pole. Pick up the elves, throw them at things, and watch the days tick down.
 
-## What's in the workshop
+**[Play it at www.christmasreckoning.com](https://www.christmasreckoning.com/)**
 
-- **Swinging Christmas countdown sign**: Counts down live to December 25th local time (and flips to `IT IS CHRISTMAS!` on Christmas Day). Throw elves up into it to make it swing, bonk, and catch splatters.
-- **2.5D Isometric Verlet ragdoll elves**: Elves roam freely across the isometric workshop floor using analytical 2-bone inverse kinematics, hammer away at toys, panic when danger strikes, tumble with full 120 Hz ragdoll physics, bowl into each other, and smoothly scramble back to their feet.
-- **Interactive workshop hazards**:
-  - **Roaring Stone Fireplace & Open Chimney**: Toss elves into the hearth to ignite them (leaving charred scorch marks across the floorboards), or dunk them down the open top of the chimney to shoot them out the hearth like flaming cannonballs.
-  - **Spinning Toy Saw**: Drag or fling elves onto the workbench's circular sawblade for sparks, comic `BZZZT!` popups, and limb dismemberment.
-  - **Candy-Cane Spikes (`POINTY!`)**: Skewer flying elves onto sharpened peppermint spikes—pull them off, or yank a limb to tear them apart.
-  - **Toy Crusher Press (`CRUSH!`)**: Drop or fling elves onto the hydraulic anvil bed in the top-right corner to arm and slam the heavy spring-loaded ram down for a comic `SQUISH!` / `SMUSH!`.
-  - **High-Voltage Christmas Tree**: Shove elves into the corner tree's sketchy wiring for crackling lightning arcs, cartoon X-ray skeleton flashes, and `1000V!` electrocution.
-  - **Breakable Windows & 2.5D Isometric Void**: Hurl elves straight through either frosted back window to shatter the glass into the starry night sky behind the workshop, or lift and dangle elves right off the cutaway edges into the surrounding 2.5D isometric void.
-- **Nutcracker Guard Hall** (`?scene=guardhall`): Wooden nutcracker soldiers march a patrol square in step and splinter instead of bleeding.
-  - **Giant Nutcracker statue**: Rest anything on the Colonel's jaw tray and the jaw slams shut with a `CRACK!!`.
-  - **Toy Cannon & Candelabra**: Stuff up to ten bodies (or torn-off parts) down the muzzle, then bring fire to the fuse: set someone alight at a candelabra and touch them to the breech, or just load something that is already burning. The whole barrel-load is blasted out in flames as one volley, losing limbs on the way and flattening anyone in front of the gun; the more bodies packed in, the bigger the bang. An unlit load slides back out after a few seconds. The cannon sits toward the back corner and fires diagonally across the whole hall.
-  - **Bass Drum**: Land something on the skin and every soldier still standing falls in around the drum and salutes.
-  - **Wood Lathe, Walnut Bin & Paint Vats**: The lathe shaves and snaps limbs, the walnut bin rattles, and a dunk in the red, green, blue, gold or purple vat repaints a soldier's uniform, an elf's tunic and hat, or a penguin's scarf and Santa hat.
-  - **A nutcracker is a tool**: Hold one by the body and his jaw cracks walnuts in the bin, or bites whoever his head is pressed against.
-- **Sleigh Hangar** (`?scene=hangar`): A snowman ground crew in hi-vis vests and ear defenders shuffle from post to post waving marshalling batons. Snow crumbles instead of bleeding, and melts instead of burning.
-  - **Sleigh, Launch Rail & Rocket Booster**: Drop up to four bodies (or torn-off parts) into the seats, then hit the big red **LAUNCH** button: land something on it, or hold the part you are gripping down on it. After a `3… 2… 1…` countdown, with the crew lined up waving it off, the booster fires the sleigh down the rail and off the ramp, throwing every passenger out past the edge of the floor. Anything on the rail ahead gets `SLEIGHED!`, anything behind gets torched by the exhaust, and the crane lowers a spare sleigh afterwards. Passengers nobody launches climb back out after a while.
-  - **Pilot Flame**: The booster's pilot light, at the nozzle behind the parked sleigh, is the hangar's open fire. It sets elves alight and melts snowmen.
-  - **Conveyor & Wrap-O-Matic**: Leave a body on the belt and it rides into the machine, comes out `GIFT WRAPPED!` with a bow on, and is flung at the sleigh's seats.
-  - **De-Icing Gantry**: Anything under the nozzle is hosed with hot de-icer, which puts out fires and melts snowmen.
-  - **Magic Dust Tank**: A dunk sends a body floating up, up and out of the top of the hangar, until the dust wears off and it comes all the way back down.
-- **Comic book flair & procedural Web Audio**: Head-tracking speech bubbles, punchy comic onomatopoeia (`BONK!`, `SPLAT!`, `CRUNCH!`, `WHAM!`, `RIP!`, `POP!`, `BZZZT!`, `CRISPY!`, `SKEWERED!`), persistent isometric floor/wall/sign blood splatters, a hidden-until-first-kill swinging **Workshop Incidents** counter, procedural sound effects, and an optional music-box *Deck the Halls* toggle.
-- **Desktop & mobile ready**: Responsive portrait and landscape phone layouts, generous touch targets, and **2-finger multi-touch** support so you can grab two limbs on a touchscreen and pull them apart.
+[![Santa's Workshop with the countdown sign hanging above the elves](og-image.jpg)](https://www.christmasreckoning.com/)
+
+It runs in the browser on desktop and mobile, drawn on an HTML5 Canvas with a custom 120 Hz ragdoll physics engine. There is no build step and there are no runtime dependencies. Expect plenty of cartoon blood.
+
+## How to play
+
+- **Grab and throw** anyone with the mouse or a finger. On a touchscreen, use two fingers to grab two limbs and pull them apart.
+- **Tap the door** in any scene to bring in more characters.
+- **Throw someone at the countdown sign** to make it swing. It counts down to December 25th in your local time and reads `IT IS CHRISTMAS!` on the day.
+- **Change scene** with the location button. Drag, scroll or use the arrow keys to look around, then tap a scene or press Enter to visit it. Escape closes the picker.
+- **Turn on the music** with the music button. Each scene has its own music-box carol. Sound effects have a separate button.
+
+Elves mop up the mess and repair broken windows. When things calm down, penguins come out to scrub the sign, and you can grab them too. A counter on the wall appears after the first casualty.
+
+## Scenes
+
+Each scene has its own link, such as [`?scene=bakery`](https://www.christmasreckoning.com/?scene=bakery).
+
+| Scene | Link | Who lives there | Music |
+| --- | --- | --- | --- |
+| Santa's Workshop | `?scene=workshop` (default) | Elves | Deck the Halls |
+| Reindeer Stables | `?scene=stables` | Reindeer and stablehand elves | Jingle Bells |
+| Mrs. Claus's Bakery | `?scene=bakery` | Gingerbread men and chef elves | Dance of the Sugar Plum Fairy |
+| Nutcracker Guard Hall | `?scene=guardhall` | Nutcracker soldiers and elves | Good King Wenceslas |
+| Sleigh Hangar | `?scene=hangar` | Snowman ground crew and elves | We Wish You a Merry Christmas |
+
+### Santa's Workshop
+
+- **Fireplace and chimney**: Sets elves on fire. Drop one down the chimney and they shoot out of the hearth.
+- **Toy saw**: Takes limbs off.
+- **Candy-cane spikes**: Skewer anyone who lands on them. Pull them off, or pull a limb to tear them apart.
+- **Toy crusher**: Slams down on anyone dropped on its bed.
+- **Christmas tree**: Has bad wiring, and electrocutes anyone who touches it.
+- **Windows and floor edges**: Throw elves through the glass or off the side of the room.
+
+### Reindeer Stables
+
+- **Oil lantern**: Sets fire to anyone who touches it.
+- **Hay bay**: A soft landing, until someone on fire lands in it. Then it burns and ignites anyone else who falls in.
+- **Icicles**: Hang from the eaves and impale anyone thrown or lifted onto them.
+- **Light pole**: Electrocutes on contact.
+- **Water trough**: Puts out fires.
+
+### Mrs. Claus's Bakery
+
+- **Cookie oven**: Bakes whoever goes in, then spits them back out.
+- **Stand mixer**: Flings people around in the frosting and sometimes takes a limb. Gingerbread snaps more easily.
+- **Dough sheeter**: Rolls people flat and spits them across the room.
+- **Hot cocoa vat**: Scalds, but puts out fires. Gingerbread men go soggy.
+- **Flour sack**: Bursts into a cloud when hit.
+
+### Nutcracker Guard Hall
+
+Nutcrackers march in step, and splinter instead of bleeding.
+
+- **Giant nutcracker**: Rest anything on his jaw tray and the jaw slams shut.
+- **Toy cannon**: Holds up to ten bodies or torn-off parts. Light it by touching someone on fire to the breech, or by loading something already burning. The more you pack in, the bigger the bang. An unlit load slides back out after a few seconds.
+- **Candelabra**: Sets people alight, which is how you light the cannon.
+- **Bass drum**: Land something on it and the soldiers fall in and salute.
+- **Wood lathe**: Shaves and snaps limbs.
+- **Paint vats**: Dunk someone to recolour their outfit.
+- **Handheld nutcrackers**: Hold a soldier by the body and his jaw cracks walnuts from the bin, or bites whoever his head is pressed against.
+
+### Sleigh Hangar
+
+Snowmen crumble instead of bleeding, and melt instead of burning.
+
+- **Sleigh**: Seats up to four bodies or torn-off parts. Land something on the red **LAUNCH** button, or hold a part down on it, to fire the sleigh off the ramp after a countdown. Stay off the rail and away from the exhaust.
+- **Pilot flame**: Sits behind the parked sleigh. It sets elves alight and melts snowmen.
+- **Conveyor and Wrap-O-Matic**: Gift-wraps whoever rides the belt and flings them at the sleigh's seats.
+- **De-icing gantry**: Puts out fires and melts snowmen.
+- **Magic dust tank**: Makes anyone dunked in it float out of the top of the hangar, then come back down when it wears off.
 
 ## Running locally
 
-No build step or dependencies required—just serve the repository root over HTTP:
+Serve the repository root over HTTP:
 
 ```sh
 python3 -m http.server 8000
 ```
 
-Then open <http://localhost:8000/>.
+Then open <http://localhost:8000/>. Opening `index.html` directly from disk won't work, because browsers block JavaScript modules on `file://` pages.
 
-Preview any date or Christmas Day itself with `?now=`:
+Add `?now=` to preview any date, and combine it with `scene` if you like:
 
 ```text
 http://localhost:8000/?now=2026-12-25T09:00:00
+http://localhost:8000/?scene=stables&now=2026-12-24T23:59:50
 ```
 
-## Smoke testing
+## Testing
 
-Requires Node 22+ and Chromium or Google Chrome:
+The smoke test plays through all five scenes in headless Chrome, at desktop and mobile sizes, and fails on any page error. It needs Node 22 or later and Chrome or Chromium.
 
 ```sh
 node tools/smoke.mjs
 ```
 
+Use `--chrome /path/to/chrome` if it can't find your browser, and `--out some-folder` to save screenshots.
+
+## Deployment
+
+Every push to `master` runs the smoke test and, if it passes, deploys to GitHub Pages. Pull requests run the test only. The workflow is in `.github/workflows/site.yml`.
+
 ## Repository layout
 
 ```text
 index.html        Main page, HUD controls, scene picker layer, and metadata
+404.html          Not-found page (about, blog and writeToSanta.html just redirect old links home)
 style.css         Responsive desktop & mobile wooden HUD styling
 js/
   sceneCarousel.js  Scene picker: a ring of live scene cards to scroll through and pick from
@@ -86,10 +143,11 @@ tools/smoke.mjs   Zero-dependency headless Chrome smoke test (Workshop + Stables
 
 ## Branches
 
-- `master` — Live 2.5D isometric Santa's Workshop deployed to GitHub Pages.
-- `qt-santa-tracker` — Previous Qt 6 / QML WebAssembly live Santa tracker build.
-- `workshop-experiment` through `workshop-experiment-6` — Earlier workshop iterations and prototypes.
+- `master`: The live site.
+- `qt-santa-tracker`: The previous version, a live Santa tracker built with Qt 6, QML and WebAssembly.
+
+The other branches are earlier experiments and prototypes.
 
 ## Licence
 
-Licensed under **GPL-3.0-or-later** (`LICENSE`). See `THIRD_PARTY_NOTICES.md` for font credits.
+Christmas Reckoning is licensed under [GPL-3.0-or-later](LICENSE). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for font credits.
