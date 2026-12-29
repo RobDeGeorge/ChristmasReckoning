@@ -141,6 +141,16 @@ tools/smoke.mjs   Zero-dependency headless Chrome smoke test (Workshop + Stables
 .github/workflows/site.yml  CI smoke test and GitHub Pages deployment
 ```
 
+## History
+
+- **October 2018**: The first version, a simple countdown page with falling snow and a sparkle trail.
+- **Spring 2020**: The countdown code was reworked, and a menu and a "Write to Santa" page were added.
+- **November 2025**: A big restyle, plus an elf blog and an About page of facts about Santa's journey.
+- **1 November 2026**: A redesign with an illustrated village, daily gifts and a snowflake game. It was replaced the same day by North Pole Mission Control, a Qt and WebAssembly simulation of Santa's flight built on real population data.
+- **25 November 2026**: Mission Control was cut down to a single-screen Santa tracker.
+- **28 and 29 November 2026**: Several prototypes of a workshop full of throwable elves. The isometric one replaced the tracker on 29 November, and the Stables and Bakery followed the same day.
+- **30 November 2026**: The Guard Hall, Sleigh Hangar and scene picker were added.
+
 ## Branches
 
 - `master`: The live site.
