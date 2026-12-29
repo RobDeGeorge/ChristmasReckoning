@@ -4,7 +4,7 @@ A Christmas countdown set in a very breakable North Pole. Pick up the elves, thr
 
 **[Play it at www.christmasreckoning.com](https://www.christmasreckoning.com/)**
 
-[![Santa's Workshop with the countdown sign hanging above the elves](og-image.jpg)](https://www.christmasreckoning.com/)
+[![Elves at work in Santa's Workshop under the hanging countdown sign](docs/images/hero.jpg)](https://www.christmasreckoning.com/)
 
 It runs in the browser on desktop and mobile, drawn on an HTML5 Canvas with a custom 120 Hz ragdoll physics engine. There is no build step and there are no runtime dependencies. Expect plenty of cartoon blood.
 
@@ -13,12 +13,16 @@ It runs in the browser on desktop and mobile, drawn on an HTML5 Canvas with a cu
 - **Grab and throw** anyone with the mouse or a finger. On a touchscreen, use two fingers to grab two limbs and pull them apart.
 - **Tap the door** in any scene to bring in more characters.
 - **Throw someone at the countdown sign** to make it swing. It counts down to December 25th in your local time and reads `IT IS CHRISTMAS!` on the day.
-- **Change scene** with the location button. Drag, scroll or use the arrow keys to look around, then tap a scene or press Enter to visit it. Escape closes the picker.
-- **Turn on the music** with the music button. Each scene has its own music-box carol. Sound effects have a separate button.
+- **Change scene** with the **North Pole** button. Drag, scroll or use the arrow keys to look around, then tap a scene or press Enter to visit it. Escape closes the picker.
+- **Turn on the music** with the **Tune** button. Each scene has its own music-box carol. Sound effects have a separate button.
 
-Elves mop up the mess and repair broken windows. When things calm down, penguins come out to scrub the sign, and you can grab them too. A counter on the wall appears after the first casualty.
+Elves mop up the mess and repair broken windows. When things calm down, penguins come out to scrub the sign, and you can grab them too. A counter in the corner appears after the first casualty.
+
+![The Workshop, Bakery and Sleigh Hangar on a phone](docs/images/phones.jpg)
 
 ## Scenes
+
+![The scene picker, with all five scenes arranged in a ring](docs/images/scene-picker.jpg)
 
 Each scene has its own link, such as [`?scene=bakery`](https://www.christmasreckoning.com/?scene=bakery).
 
@@ -32,6 +36,8 @@ Each scene has its own link, such as [`?scene=bakery`](https://www.christmasreck
 
 ### Santa's Workshop
 
+![An elf shot out of the fireplace after going down the chimney](docs/images/workshop.jpg)
+
 - **Fireplace and chimney**: Sets elves on fire. Drop one down the chimney and they shoot out of the hearth.
 - **Toy saw**: Takes limbs off.
 - **Candy-cane spikes**: Skewer anyone who lands on them. Pull them off, or pull a limb to tear them apart.
@@ -41,6 +47,8 @@ Each scene has its own link, such as [`?scene=bakery`](https://www.christmasreck
 
 ### Reindeer Stables
 
+![A reindeer lit up like an X-ray by the electrified light pole](docs/images/stables.jpg)
+
 - **Oil lantern**: Sets fire to anyone who touches it.
 - **Hay bay**: A soft landing, until someone on fire lands in it. Then it burns and ignites anyone else who falls in.
 - **Icicles**: Hang from the eaves and impale anyone thrown or lifted onto them.
@@ -49,6 +57,8 @@ Each scene has its own link, such as [`?scene=bakery`](https://www.christmasreck
 
 ### Mrs. Claus's Bakery
 
+![A gingerbread man going through the stand mixer](docs/images/bakery.jpg)
+
 - **Cookie oven**: Bakes whoever goes in, then spits them back out.
 - **Stand mixer**: Flings people around in the frosting and sometimes takes a limb. Gingerbread snaps more easily.
 - **Dough sheeter**: Rolls people flat and spits them across the room.
@@ -56,6 +66,8 @@ Each scene has its own link, such as [`?scene=bakery`](https://www.christmasreck
 - **Flour sack**: Bursts into a cloud when hit.
 
 ### Nutcracker Guard Hall
+
+![The toy cannon going off and knocking over the nutcrackers](docs/images/guard-hall.jpg)
 
 Nutcrackers march in step, and splinter instead of bleeding.
 
@@ -68,6 +80,8 @@ Nutcrackers march in step, and splinter instead of bleeding.
 - **Handheld nutcrackers**: Hold a soldier by the body and his jaw cracks walnuts from the bin, or bites whoever his head is pressed against.
 
 ### Sleigh Hangar
+
+![The rocket sleigh launching and hitting a snowman on the rail](docs/images/hangar.jpg)
 
 Snowmen crumble instead of bleeding, and melt instead of burning.
 
@@ -137,6 +151,7 @@ js/
     guardHallScene.js Nutcracker Guard Hall diorama (giant statue, cannon, candelabra, drum, lathe, walnuts & paint vats)
     hangarScene.js    Sleigh Hangar diorama (launchable sleigh, rocket booster, conveyor, Wrap-O-Matic, de-icer & magic dust)
     registry.js       Pluggable North Pole scene catalog (?scene=stables, ?scene=bakery, ?scene=guardhall, ?scene=hangar)
+docs/images/      Screenshots used in this README
 tools/smoke.mjs   Zero-dependency headless Chrome smoke test (Workshop + Stables + Bakery + Guard Hall + Sleigh Hangar, desktop + mobile)
 .github/workflows/site.yml  CI smoke test and GitHub Pages deployment
 ```
